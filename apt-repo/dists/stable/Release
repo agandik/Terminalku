@@ -1,24 +1,24 @@
 Architectures: amd64
 Codename: stable
 Components: main
-Date: Thu, 30 Jul 2026 04:53:10 +0000
+Date: Thu, 17 Dec 2026 02:52:32 +0000
 Description: Terminalku APT Repository
 Label: Terminalku
 Origin: Terminalku
 Suite: stable
 MD5Sum:
- 3b502d42fbb7584027a55d79e7794feb              183 Release
- 233449aabf4dc17db66fe5ebc2700468              754 main/binary-amd64/Packages
- 6cc0a14640c1ec056cfb44a9bbf66934              511 main/binary-amd64/Packages.gz
+ 62ae100d343b785e4d0b9b8a54989e8d              183 Release
+ aefec7b435c384d98ddb3b692433fb3c              754 main/binary-amd64/Packages
+ fba0581c003bd4abd6d5f193440eb00e              510 main/binary-amd64/Packages.gz
 SHA1:
- 9267a3c3acf12230bcbde2d87102f1f5e97b3f45              183 Release
- 8ab78fc7324b2e91d3592208b0aedd421436ec1d              754 main/binary-amd64/Packages
- 54860c878f90c4b707c5d64c66d49e5614e31d44              511 main/binary-amd64/Packages.gz
+ b02f68d46f4112d7d64fa463dac7c8aaa68570cf              183 Release
+ 22777f2c0b69b8087b5e07c58ba95c744c37187d              754 main/binary-amd64/Packages
+ 6c65a96f03356ba48b92b3004e00d2bcfdcdd557              510 main/binary-amd64/Packages.gz
 SHA256:
- d34ddea0411ec116705948240ea053528968eade89625e2740d15b1d113d3742              183 Release
- 0d29e1f3321fd51728cfb44702aaecc38a026bb54cc924a85acec1c5403f2391              754 main/binary-amd64/Packages
- aa86ad715521189b0d411d4967515559cf5ee221114b6bf45bb63c8556175319              511 main/binary-amd64/Packages.gz
+ 96c90fbbed928202b437a039ca18edc24322d50fd4ee53fec566b3a55b81e8ee              183 Release
+ 882a1f1cff14b900dc35338286f4675d469c4ff8ffe1e6f7cff8314ac2714542              754 main/binary-amd64/Packages
+ edeba9ef78eeb9da5b2ab871dc4834528b4df6645f9faa19ddeba371ed9896b4              510 main/binary-amd64/Packages.gz
 SHA512:
- ae422dda739088178bce2fd6ff65fa9a752bb7095a2e8e282889df86482dfcd89e9643001faf9cf4c08489431d569c50d626fdc5f412c454b59250cccfa365ff              183 Release
- 1419ac1ca9f79253ad7af3c8ab70af12c0c817c19d10460df12959428dcc77a21e0b31147fc3d6a0b8b91a4fef1ae64d9ceec8fdd3f2c1065cc6b0c64a4230cf              754 main/binary-amd64/Packages
- 6fe99c1f6e32a38a43ba67387b77a08b432cbe13e12643969fcdf887fcd848e530981a8a1e48058c3cd559101274ced30b6c3e1eeba8ea6232e1b98585144cee              511 main/binary-amd64/Packages.gz
+ 32332fb8c73ad9006b6265c708115a4fafa9b8aecfeadc60d3671f63d850f05b96d850d980d1a54c42f232b1fad9ddcffe83936dc52dc3733a1dd32b8b94b4d0              183 Release
+ cd0a766d6865c47345d9003c130b1cb509f22fa95f15e857b3b52dfacde36205f9a4a26870f5c951e66c57e54a2caae1fa7e1784a7ea499d219a2de35b85f11f              754 main/binary-amd64/Packages
+ bb686712e9dfccd4fe7bacdbdc1d6a11af96b91b5f9ad078b06a1a72443ab1e770687dff2cc30ca76a481d9713db5df290dde8ee6ab25db631c989c92d9c9ed7              510 main/binary-amd64/Packages.gz

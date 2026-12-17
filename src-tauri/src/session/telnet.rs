@@ -1,29 +1,30 @@
 //! Sesi Telnet: TCP mentah + penanganan negosiasi opsi IAC (RFC 854/1073/1091) + Auto-Expect Login Handler.
 //! Byte data dilewatkan apa adanya ke terminal; sekuens IAC diintersepsi.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use base64::Engine;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tauri::Emitter;
 
-use super::{OutputChannel, Session, SessionId, SessionOutput};
+use super::output_processor::SessionOutputPipeline;
+use super::{OutputChannel, Session, SessionId};
 
 // --- konstanta protokol Telnet ---
-const IAC: u8 = 255;
+pub(crate) const IAC: u8 = 255;
 const DONT: u8 = 254;
-const DO: u8 = 253;
+pub(crate) const DO: u8 = 253;
 const WONT: u8 = 252;
-const WILL: u8 = 251;
+pub(crate) const WILL: u8 = 251;
 const SB: u8 = 250; // subnegotiation begin
 const SE: u8 = 240; // subnegotiation end
 
-const OPT_ECHO: u8 = 1;
-const OPT_SGA: u8 = 3; // suppress go-ahead
+pub(crate) const OPT_ECHO: u8 = 1;
+pub(crate) const OPT_SGA: u8 = 3; // suppress go-ahead
 const OPT_TTYPE: u8 = 24; // terminal type
-const OPT_NAWS: u8 = 31; // negotiate about window size
+pub(crate) const OPT_NAWS: u8 = 31; // negotiate about window size
 
 enum Cmd {
     Write(Vec<u8>),
@@ -34,6 +35,7 @@ enum Cmd {
 pub struct TelnetSession {
     tx: mpsc::UnboundedSender<Cmd>,
     task: tokio::task::JoinHandle<()>,
+    redetect_vendor: Arc<AtomicBool>,
 }
 
 impl Session for TelnetSession {
@@ -52,6 +54,10 @@ impl Session for TelnetSession {
         let _ = self.tx.send(Cmd::Close);
         self.task.abort();
         Ok(())
+    }
+
+    fn reset_vendor_detection(&mut self) {
+        self.redetect_vendor.store(true, Ordering::Relaxed);
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -76,7 +82,9 @@ pub async fn open(
     port: u16,
     username: Option<String>,
     password: Option<String>,
+    enable_password: Option<String>,
     log_file_path: Option<String>,
+    cli_highlight: Arc<AtomicBool>,
     output: OutputChannel,
 ) -> Result<TelnetSession, String> {
     let stream = TcpStream::connect((host.as_str(), port))
@@ -111,6 +119,8 @@ pub async fn open(
     let user_str = username.unwrap_or_default();
     let pass_str = password.unwrap_or_default();
 
+    let (mut pipeline, redetect_vendor) =
+        SessionOutputPipeline::new(id, output, cli_highlight);
     let (tx, mut rx) = mpsc::unbounded_channel::<Cmd>();
     let task = tokio::spawn(async move {
         let mut parser = IacParser::new();
@@ -121,6 +131,7 @@ pub async fn open(
         } else {
             AutoExpectState::Done
         };
+        let mut auto_enable = super::AutoEnableTracker::new(enable_password);
 
         let mut text_acc = String::new();
 
@@ -135,11 +146,21 @@ pub async fn open(
                     Some(Cmd::Resize { cols, rows }) => {
                         let _ = send_naws(&mut writer, cols, rows).await;
                     }
-                    Some(Cmd::Close) | None => break,
+                    Some(Cmd::Close) | None => {
+                        pipeline.flush();
+                        break;
+                    }
+                },
+                _ = async {
+                    if let Some(deadline) = pipeline.next_flush_deadline() {
+                        tokio::time::sleep_until(deadline).await;
+                    }
+                }, if pipeline.next_flush_deadline().is_some() => {
+                    pipeline.flush();
                 },
                 n = reader.read(&mut buf) => match n {
                     Ok(0) | Err(_) => {
-                        send(&output, id, b"\r\n[koneksi ditutup]\r\n");
+                        pipeline.send_raw(b"\r\n[koneksi ditutup]\r\n");
                         break;
                     }
                     Ok(n) => {
@@ -151,7 +172,7 @@ pub async fn open(
                                     let _ = f.write_all(&data);
                                 }
                             }
-                            send(&output, id, &data);
+                            pipeline.send_processed(&data);
 
                             // --- Auto-Expect Login Handler ---
                             if let Ok(text_chunk) = std::str::from_utf8(&data) {
@@ -203,7 +224,12 @@ pub async fn open(
                                             auto_expect = AutoExpectState::Done;
                                         }
                                     }
-                                    AutoExpectState::Done => {}
+                                    AutoExpectState::Done => {
+                                        if let Some(reply) = auto_enable.feed(&data) {
+                                            let escaped = escape_iac(&reply);
+                                            let _ = writer.write_all(&escaped).await;
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -219,7 +245,7 @@ pub async fn open(
         let _ = app.emit("session-terminated", id);
     });
 
-    Ok(TelnetSession { tx, task })
+    Ok(TelnetSession { tx, task, redetect_vendor })
 }
 
 /// Kirim ukuran window via subnegosiasi NAWS.
@@ -235,7 +261,7 @@ async fn send_naws(writer: &mut OwnedWriteHalf, cols: u16, rows: u16) -> std::io
     writer.write_all(&msg).await
 }
 
-fn escape_iac(data: &[u8]) -> Vec<u8> {
+pub(crate) fn escape_iac(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len());
     for &b in data {
         out.push(b);
@@ -245,7 +271,7 @@ fn escape_iac(data: &[u8]) -> Vec<u8> {
 }
 
 /// State machine parser IAC. `feed` mengembalikan (data_bersih, balasan_negosiasi).
-struct IacParser {
+pub(crate) struct IacParser {
     state: State,
     /// opsi yang sudah kita setujui (hindari loop balasan).
     negotiated: std::collections::HashSet<(u8, u8)>,
@@ -260,11 +286,11 @@ enum State {
 }
 
 impl IacParser {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self { state: State::Data, negotiated: std::collections::HashSet::new() }
     }
 
-    fn feed(&mut self, input: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    pub(crate) fn feed(&mut self, input: &[u8]) -> (Vec<u8>, Vec<u8>) {
         let mut data = Vec::with_capacity(input.len());
         let mut reply = Vec::new();
         for &b in input {
@@ -319,9 +345,4 @@ impl IacParser {
             _ => {}
         }
     }
-}
-
-fn send(output: &OutputChannel, id: SessionId, data: &[u8]) {
-    let data_b64 = base64::engine::general_purpose::STANDARD.encode(data);
-    let _ = output.send(SessionOutput { session_id: id, data_b64 });
 }

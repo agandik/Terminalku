@@ -1,5 +1,5 @@
-import { useState, useEffect, useCallback } from "react";
-import { Code2 } from "lucide-react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { Code2, X } from "lucide-react";
 import { listSnippets, createSnippet, updateSnippet, deleteSnippet } from "../lib/ipc";
 import type { Snippet } from "../lib/types";
 
@@ -8,6 +8,8 @@ interface Props {
   activeVendor?: string;
   /** Callback saat user klik kirim snippet ke terminal. */
   onSend: (content: string) => void;
+  /** Callback tutup panel kanan. */
+  onClose?: () => void;
 }
 
 const VENDOR_LABELS: Record<string, string> = {
@@ -25,7 +27,7 @@ function generateId(): string {
   return `snp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export default function SnippetPanel({ activeVendor, onSend }: Props) {
+export default function SnippetPanel({ activeVendor, onSend, onClose }: Props) {
   const [snippets, setSnippets] = useState<Snippet[]>([]);
   const [filterVendor, setFilterVendor] = useState<string>("all");
   const [showForm, setShowForm] = useState(false);
@@ -98,6 +100,28 @@ export default function SnippetPanel({ activeVendor, onSend }: Props) {
     }
   };
 
+  const saveRef = useRef(handleSave);
+  saveRef.current = handleSave;
+
+  useEffect(() => {
+    if (!showForm) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowForm(false);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        e.stopPropagation();
+        void saveRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [showForm]);
+
   const handleDelete = async (id: string) => {
     if (!confirm("Hapus snippet ini?")) return;
     try {
@@ -116,13 +140,30 @@ export default function SnippetPanel({ activeVendor, onSend }: Props) {
   };
 
   return (
-    <div className="snippet-panel">
+    <div
+      className="snippet-panel"
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !showForm && onClose) {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+        }
+      }}
+    >
       {/* Header */}
       <div className="snippet-panel-header">
         <span className="snippet-panel-title" style={{ display: "flex", alignItems: "center", gap: 6 }}>
           <Code2 size={16} /> Snippet Library
         </span>
-        <button className="snippet-add-btn" onClick={openAddForm} title="Tambah snippet baru">＋</button>
+        <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <button className="snippet-add-btn" onClick={openAddForm} title="Tambah snippet baru">＋</button>
+          {onClose && (
+            <button className="rp-close" onClick={onClose} title="Tutup Snippet Library (Esc)">
+              <X size={14} />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Filter vendor */}
@@ -141,8 +182,8 @@ export default function SnippetPanel({ activeVendor, onSend }: Props) {
 
       {/* Form tambah/edit */}
       {showForm && (
-        <div className="snippet-form-overlay">
-          <div className="snippet-form">
+        <div className="snippet-form-overlay" onClick={() => setShowForm(false)}>
+          <div className="snippet-form" onClick={(e) => e.stopPropagation()}>
             <h4>{editingSnippet ? "✏️ Edit Snippet" : "＋ Snippet Baru"}</h4>
             <label>Nama</label>
             <input

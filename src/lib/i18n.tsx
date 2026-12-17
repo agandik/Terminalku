@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState } from "react";
+import React, { createContext, useContext, useState, useEffect } from "react";
+import { loadAllSqliteSettings, persistSetting, SETTING_KEYS } from "./settingsStore";
 
 export type Language = "en" | "id";
 
@@ -47,6 +48,8 @@ export interface Translations {
   scrollbackHint: string;
   sessionLoggingTitle: string;
   sessionLoggingDesc: string;
+  cliHighlightTitle: string;
+  cliHighlightDesc: string;
   connectionSection: string;
   autoReconnectTitle: string;
   autoReconnectDesc: string;
@@ -75,6 +78,46 @@ export interface Translations {
   checkingUpdate: string;
   noUpdateAvailable: string;
   updateError: string;
+
+  // App Lock / Master Password (D-35)
+  securitySection: string;
+  appLockTitle: string;
+  appLockDesc: string;
+  appLockActiveBadge: string;
+  appLockInactiveBadge: string;
+  appLockEnableBtn: string;
+  appLockChangeBtn: string;
+  appLockDisableBtn: string;
+  appLockCurrentPwd: string;
+  appLockNewPwd: string;
+  appLockConfirmPwd: string;
+  appLockSaveBtn: string;
+  appLockScreenTitle: string;
+  appLockScreenSubtitle: string;
+  appLockPlaceholder: string;
+  appLockUnlockBtn: string;
+  appLockWrongPwd: string;
+  lockAppTooltip: string;
+  appLockCapsLock: string;
+  appLockVerifying: string;
+  appLockShowPwd: string;
+  appLockHidePwd: string;
+  appLockFooterHint: string;
+
+  // NCM Sync (Fase 19)
+  ncmSection: string;
+  ncmUrlLabel: string;
+  ncmTokenLabel: string;
+  ncmTokenStoredBadge: string;
+  ncmTokenMissingBadge: string;
+  ncmStrictTitle: string;
+  ncmStrictDesc: string;
+  ncmSaveBtn: string;
+  ncmDeleteTokenBtn: string;
+  ncmTestMatchBtn: string;
+  ncmApplyMatchBtn: string;
+  ncmSyncBtn: string;
+  ncmSyncGroupBtn: string;
 
   // TabBar & Split View
   newSessionTooltip: string;
@@ -119,6 +162,11 @@ export interface Translations {
   actExportSub: string;
   actImport: string;
   actImportSub: string;
+
+  // Keyboard Shortcuts
+  shortcutsTitle: string;
+  shortcutsSubtitle: string;
+  shortcutsTooltip: string;
 }
 
 const en: Translations = {
@@ -165,6 +213,8 @@ const en: Translations = {
   scrollbackHint: "Maximum output lines retained in memory buffer per tab.",
   sessionLoggingTitle: "Session Logging",
   sessionLoggingDesc: "Automatically log and export all terminal text output to local files.",
+  cliHighlightTitle: "Network CLI Syntax Highlight",
+  cliHighlightDesc: "Highlight IPv4 addresses, subnet masks, interfaces, and network keywords natively in Rust (auto-pauses inside vim/htop).",
   connectionSection: "Connection Behavior",
   autoReconnectTitle: "Auto-Reconnect",
   autoReconnectDesc: "Automatically attempt reconnect if network connection drops.",
@@ -192,6 +242,46 @@ const en: Translations = {
   checkingUpdate: "Checking for updates...",
   noUpdateAvailable: "Terminalku is up to date (latest version).",
   updateError: "Could not check for updates.",
+
+  // App Lock / Master Password (D-35)
+  securitySection: "Application Security (App Lock)",
+  appLockTitle: "Password Protection on Startup",
+  appLockDesc: "Require a master password before anyone can open or access Terminalku.",
+  appLockActiveBadge: "Protected",
+  appLockInactiveBadge: "Off",
+  appLockEnableBtn: "Set App Password",
+  appLockChangeBtn: "Change Password",
+  appLockDisableBtn: "Remove Password",
+  appLockCurrentPwd: "Current Password",
+  appLockNewPwd: "New App Password",
+  appLockConfirmPwd: "Confirm New Password",
+  appLockSaveBtn: "Apply Password",
+  appLockScreenTitle: "Terminalku is Locked",
+  appLockScreenSubtitle: "Enter your application password to unlock your workspace and saved profiles.",
+  appLockPlaceholder: "Enter application password...",
+  appLockUnlockBtn: "Unlock Application",
+  appLockWrongPwd: "Incorrect password. Please try again.",
+  lockAppTooltip: "Lock Application (Ctrl+L)",
+  appLockCapsLock: "Caps Lock is on",
+  appLockVerifying: "Verifying...",
+  appLockShowPwd: "Show password",
+  appLockHidePwd: "Hide password",
+  appLockFooterHint: "Press Enter to unlock · Stored locally in OS Keyring",
+
+  // NCM Sync (Fase 19)
+  ncmSection: "NCM Sync (Network Config Manager)",
+  ncmUrlLabel: "NCM Server URL",
+  ncmTokenLabel: "Scoped API Token (Read + Ingest)",
+  ncmTokenStoredBadge: "Stored in Keyring",
+  ncmTokenMissingBadge: "Not set",
+  ncmStrictTitle: "Strict Mode (Fail-Fast)",
+  ncmStrictDesc: "Stop immediately on any CLI error or --More-- prompt and cancel upload to NCM.",
+  ncmSaveBtn: "Save NCM Config",
+  ncmDeleteTokenBtn: "Delete Token",
+  ncmTestMatchBtn: "Test Connection & Auto-Match",
+  ncmApplyMatchBtn: "Apply Auto-Match",
+  ncmSyncBtn: "Sync to NCM",
+  ncmSyncGroupBtn: "Sync Group",
 
   // TabBar & Split View
   newSessionTooltip: "New Session",
@@ -236,6 +326,11 @@ const en: Translations = {
   actExportSub: "Save profile list to JSON file (without passwords)",
   actImport: "Import Profiles from JSON",
   actImportSub: "Load profile list from a JSON file",
+
+  // Keyboard Shortcuts
+  shortcutsTitle: "Keyboard Shortcuts",
+  shortcutsSubtitle: "Control navigation, tabs, split view, terminal, and forms using your keyboard",
+  shortcutsTooltip: "Keyboard Shortcuts (Ctrl+/)",
 };
 
 const id: Translations = {
@@ -282,6 +377,8 @@ const id: Translations = {
   scrollbackHint: "Maksimal baris riwayat teks yang disimpan di buffer terminal per tab.",
   sessionLoggingTitle: "Session Logging",
   sessionLoggingDesc: "Otomatis mencetak dan menyimpan seluruh riwayat teks keluaran terminal ke file lokal.",
+  cliHighlightTitle: "Pewarnaan Sintaks Network CLI",
+  cliHighlightDesc: "Sorot alamat IPv4, subnet mask, interface, dan keyword jaringan secara native di Rust (otomatis jeda saat vim/htop).",
   connectionSection: "Perilaku Koneksi",
   autoReconnectTitle: "Auto-Reconnect Otomatis",
   autoReconnectDesc: "Mencoba menghubungkan kembali sesi secara otomatis jika koneksi terputus tiba-tiba.",
@@ -309,6 +406,46 @@ const id: Translations = {
   checkingUpdate: "Mengecek pembaharuan...",
   noUpdateAvailable: "Terminalku sudah menggunakan versi terbaru.",
   updateError: "Gagal mengecek pembaharuan.",
+
+  // App Lock / Master Password (D-35)
+  securitySection: "Keamanan Aplikasi (App Lock)",
+  appLockTitle: "Kunci Password Saat Aplikasi Dibuka",
+  appLockDesc: "Wajibkan memasukkan password utama sebelum seseorang dapat membuka atau mengakses Terminalku.",
+  appLockActiveBadge: "Aktif",
+  appLockInactiveBadge: "Nonaktif",
+  appLockEnableBtn: "Pasang Password Aplikasi",
+  appLockChangeBtn: "Ubah Password",
+  appLockDisableBtn: "Hapus Password",
+  appLockCurrentPwd: "Password Saat Ini",
+  appLockNewPwd: "Password Aplikasi Baru",
+  appLockConfirmPwd: "Konfirmasi Password Baru",
+  appLockSaveBtn: "Simpan Password",
+  appLockScreenTitle: "Terminalku Terkunci",
+  appLockScreenSubtitle: "Masukkan password aplikasi untuk membuka akses terminal dan profil tersimpan.",
+  appLockPlaceholder: "Masukkan password aplikasi...",
+  appLockUnlockBtn: "Buka Kunci Aplikasi",
+  appLockWrongPwd: "Password salah. Silakan coba lagi.",
+  lockAppTooltip: "Kunci Aplikasi (Ctrl+L)",
+  appLockCapsLock: "Caps Lock sedang aktif",
+  appLockVerifying: "Memverifikasi...",
+  appLockShowPwd: "Tampilkan password",
+  appLockHidePwd: "Sembunyikan password",
+  appLockFooterHint: "Tekan Enter untuk membuka · Tersimpan aman di Keyring OS",
+
+  // NCM Sync (Fase 19)
+  ncmSection: "NCM Sync (Network Config Manager)",
+  ncmUrlLabel: "URL Server NCM",
+  ncmTokenLabel: "Scoped API Token (Read + Ingest)",
+  ncmTokenStoredBadge: "Tersimpan di Keyring",
+  ncmTokenMissingBadge: "Belum diatur",
+  ncmStrictTitle: "Strict Mode (Fail-Fast)",
+  ncmStrictDesc: "Hentikan eksekusi seketika bila ada error CLI atau --More-- dan batalkan upload ke NCM.",
+  ncmSaveBtn: "Simpan Config NCM",
+  ncmDeleteTokenBtn: "Hapus Token",
+  ncmTestMatchBtn: "Test Koneksi & Cocokkan Otomatis",
+  ncmApplyMatchBtn: "Terapkan Mapping",
+  ncmSyncBtn: "Sync ke NCM",
+  ncmSyncGroupBtn: "Sync Grup",
 
   // TabBar & Split View
   newSessionTooltip: "Sesi Baru",
@@ -353,6 +490,11 @@ const id: Translations = {
   actExportSub: "Simpan daftar profil ke file JSON (tanpa password)",
   actImport: "Impor Profil dari JSON",
   actImportSub: "Muat daftar profil dari file JSON",
+
+  // Keyboard Shortcuts
+  shortcutsTitle: "Pintasan Keyboard",
+  shortcutsSubtitle: "Navigasi aplikasi, tab, split view, terminal, dan form langsung dari keyboard",
+  shortcutsTooltip: "Pintasan Keyboard (Ctrl+/)",
 };
 
 const dictionaries: Record<Language, Translations> = { en, id };
@@ -375,9 +517,18 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return (saved === "id" || saved === "en") ? saved : "en";
   });
 
+  useEffect(() => {
+    void loadAllSqliteSettings().then((all) => {
+      const dbLang = all[SETTING_KEYS.UI_LANGUAGE.sqlite];
+      if (dbLang === "id" || dbLang === "en") {
+        setLanguageState(dbLang);
+      }
+    });
+  }, []);
+
   const setLanguage = (lang: Language) => {
     setLanguageState(lang);
-    localStorage.setItem("remote_app_language", lang);
+    persistSetting(SETTING_KEYS.UI_LANGUAGE.sqlite, SETTING_KEYS.UI_LANGUAGE.local, lang);
   };
 
   const t = dictionaries[language] || en;

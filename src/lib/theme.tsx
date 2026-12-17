@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { loadAllSqliteSettings, persistSetting, SETTING_KEYS } from "./settingsStore";
 
 /** Pilihan user: mengikuti OS, atau dipaksa terang/gelap. */
 export type ThemeMode = "light" | "dark" | "system";
@@ -42,6 +43,16 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [mode, setModeState] = useState<ThemeMode>(readStoredMode);
   const [resolved, setResolved] = useState<ResolvedTheme>(() => resolve(readStoredMode()));
 
+  // Hydrate preferensi tema dari SQLite (`app_settings`) saat startup
+  useEffect(() => {
+    void loadAllSqliteSettings().then((all) => {
+      const dbMode = all[SETTING_KEYS.UI_THEME.sqlite];
+      if (dbMode === "light" || dbMode === "dark" || dbMode === "system") {
+        setModeState(dbMode);
+      }
+    });
+  }, []);
+
   // Satu sumber kebenaran: atribut di <html> yang dibaca semua selector [data-theme] di CSS.
   useEffect(() => {
     const root = document.documentElement;
@@ -67,7 +78,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const setMode = useCallback((next: ThemeMode) => {
     setModeState(next);
-    localStorage.setItem(STORAGE_KEY, next);
+    persistSetting(SETTING_KEYS.UI_THEME.sqlite, SETTING_KEYS.UI_THEME.local, next);
   }, []);
 
   const toggle = useCallback(() => {

@@ -2,13 +2,13 @@ Package: terminalku
 Version: 0.1.0
 Architecture: amd64
 Maintainer: Diki
-Installed-Size: 11792
+Installed-Size: 12084
 Depends: libwebkit2gtk-4.1-0, libgtk-3-0
 Filename: pool/main/t/terminalku/terminalku_0.1.0_amd64.deb
-Size: 5174778
-MD5sum: d783f52a2526fe73a294574357ef3cb5
-SHA1: e40f472df0c0e5c0423643f5d7f99503b65c1006
-SHA256: cf0bd875652f4b021a391aca02f463f67c68ff8541049caafd5fc618de19ca38
+Size: 5317510
+MD5sum: d756e76d0de83cce43e2dbbefff5ca95
+SHA1: b494b01956113b3fdda5d3005709ff0f491ec572
+SHA256: 3c4cd87a3abc958d17048f7253dd33295a8d5321bee2a1a6c0b02199ab51572c
 Section: net
 Priority: optional
 Description: Desktop remote access client (SSH, Serial, Telnet, FTP)

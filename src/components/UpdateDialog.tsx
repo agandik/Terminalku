@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { Sparkles, Download, CheckCircle2, AlertCircle, X, RefreshCw } from "lucide-react";
@@ -16,6 +16,19 @@ export function UpdateDialog({ update, onClose }: UpdateDialogProps) {
   const [totalBytes, setTotalBytes] = useState(0);
   const [status, setStatus] = useState<"idle" | "downloading" | "ready" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");
+
+  useEffect(() => {
+    if (!update) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !downloading) {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [update, downloading, onClose]);
 
   if (!update) return null;
 
@@ -56,13 +69,23 @@ export function UpdateDialog({ update, onClose }: UpdateDialogProps) {
   const progressPercent = totalBytes > 0 ? Math.min(Math.round((downloadedBytes / totalBytes) * 100), 100) : 0;
 
   return (
-    <div className="update-modal-overlay">
-      <div className="update-modal-card">
+    <div
+      className="update-modal-overlay"
+      onClick={() => {
+        if (!downloading) onClose();
+      }}
+    >
+      <div className="update-modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="update-modal-header">
           <div className="update-modal-icon">
             <Sparkles size={24} className="sparkles-icon" />
           </div>
-          <button className="update-modal-close" onClick={onClose} disabled={downloading}>
+          <button
+            className="update-modal-close"
+            onClick={onClose}
+            disabled={downloading}
+            title={`${t.close} (Esc)`}
+          >
             <X size={16} />
           </button>
         </div>

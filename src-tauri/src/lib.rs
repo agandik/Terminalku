@@ -1,5 +1,6 @@
 mod commands;
 mod credential;
+mod ncm_sync;
 mod profile;
 mod session;
 mod snippet;
@@ -15,6 +16,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(SessionManager::new())
+        .manage(ncm_sync::NcmSyncState::new())
         .setup(|app| {
             // Dapatkan path folder data lokal aplikasi
             let app_data_dir = app
@@ -26,6 +28,15 @@ pub fn run() {
             // Inisialisasi DB profil
             profile::init_db(&db)
                 .map_err(|e| Box::new(std::io::Error::new(std::io::ErrorKind::Other, e)))?;
+
+            // Sinkronkan preferensi `cliHighlight` dari SQLite langsung saat startup backend
+            if let Ok(Some(raw_ui)) = profile::get_app_setting(&db, "ui_settings") {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw_ui) {
+                    if let Some(enabled) = val.get("cliHighlight").and_then(|v| v.as_bool()) {
+                        app.state::<SessionManager>().set_cli_highlight(enabled);
+                    }
+                }
+            }
 
             // Inisialisasi DB snippet
             let snippet_db_path = app_data_dir.join("snippets.db");
@@ -46,6 +57,11 @@ pub fn run() {
             commands::session_write,
             commands::session_resize,
             commands::session_close,
+            commands::session_set_cli_highlight,
+            commands::session_redetect_vendor,
+            commands::app_setting_get_all,
+            commands::app_setting_set,
+            commands::app_setting_set_batch,
             // Perintah profil baru
             commands::profile_list,
             commands::profile_create,
@@ -86,6 +102,20 @@ pub fn run() {
             commands::snippet_delete,
             // Session Logging (Fase 15)
             commands::open_log_file,
+            // App Lock / Master Password (Fase 18, D-35)
+            commands::app_lock_status,
+            commands::app_lock_set,
+            commands::app_lock_verify,
+            commands::app_lock_disable,
+            // NCM Click-to-Sync Read-Only (Fase 19, D-37..D-40)
+            commands::ncm_get_config,
+            commands::ncm_save_config,
+            commands::ncm_delete_token,
+            commands::ncm_fetch_devices,
+            commands::ncm_auto_match_profiles,
+            commands::ncm_sync_profile,
+            commands::ncm_sync_group,
+            commands::ncm_sync_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

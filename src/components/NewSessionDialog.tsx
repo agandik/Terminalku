@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Terminal, Radio, Cpu, Server, X, Monitor } from "lucide-react";
 import { ConnectionForm } from "./ConnectionForm";
 import { SerialForm } from "./SerialForm";
@@ -10,32 +10,49 @@ export function NewSessionDialog({
   onCreate,
   onCancel,
   initialProtocol = "ssh",
+  enableLogging = false,
 }: {
   onCreate: (tab: Tab) => void;
   onCancel: () => void;
   initialProtocol?: Protocol;
+  enableLogging?: boolean;
 }) {
   const [protocol, setProtocol] = useState<Protocol>(initialProtocol);
 
-  const getLoggingSetting = (): boolean => {
-    const saved = localStorage.getItem("remote_app_settings");
-    if (saved) {
-      try {
-        return JSON.parse(saved).enableLogging || false;
-      } catch {
-        return false;
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onCancel();
+        return;
       }
-    }
-    return false;
-  };
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        const map: Record<string, Protocol> = {
+          "1": "ssh",
+          "2": "telnet",
+          "3": "serial",
+          "4": "ftp",
+          "5": "local",
+        };
+        const target = map[e.key];
+        if (target) {
+          e.preventDefault();
+          e.stopPropagation();
+          setProtocol(target);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [onCancel]);
 
   const createSsh = (cfg: SshConfig) => {
-    const logging = getLoggingSetting();
     onCreate({
       key: getNextTabKey(),
       title: `${cfg.username}@${cfg.host}`,
       protocol: "ssh",
-      open: (onOutput) => openSsh(cfg, onOutput, logging),
+      open: (onOutput) => openSsh(cfg, onOutput, enableLogging),
     });
   };
 
@@ -45,8 +62,9 @@ export function NewSessionDialog({
     dataBits: number,
     parity: string,
     stopBits: number,
+    _enableLogging?: boolean,
+    enablePassword?: string,
   ) => {
-    const logging = getLoggingSetting();
     onCreate({
       key: getNextTabKey(),
       title: `Serial: ${portName.split("/").pop()}`,
@@ -55,7 +73,7 @@ export function NewSessionDialog({
       // force-release (fuser -k -9) — karena bisa menghentikan proses lain.
       open: async (onOutput) => {
         try {
-          return await openSerial(portName, baudRate, dataBits, parity, stopBits, onOutput, logging, false);
+          return await openSerial(portName, baudRate, dataBits, parity, stopBits, onOutput, enableLogging, false, enablePassword);
         } catch (err) {
           const msg = String(err);
           if (msg.includes("PORT_BUSY")) {
@@ -65,7 +83,7 @@ export function NewSessionDialog({
                 `Lanjutkan?`,
             );
             if (!ok) throw new Error("Koneksi dibatalkan: port serial sedang dipakai proses lain.");
-            return await openSerial(portName, baudRate, dataBits, parity, stopBits, onOutput, logging, true);
+            return await openSerial(portName, baudRate, dataBits, parity, stopBits, onOutput, enableLogging, true, enablePassword);
           }
           throw err;
         }
@@ -102,22 +120,22 @@ export function NewSessionDialog({
   return (
     <div className="new-session">
       <div className="proto-tabs">
-        <button className={protocol === "ssh" ? "active" : ""} onClick={() => setProtocol("ssh")}>
+        <button className={protocol === "ssh" ? "active" : ""} onClick={() => setProtocol("ssh")} title="SSH (Alt+1)">
           <Terminal size={14} /> SSH
         </button>
-        <button className={protocol === "telnet" ? "active" : ""} onClick={() => setProtocol("telnet")}>
+        <button className={protocol === "telnet" ? "active" : ""} onClick={() => setProtocol("telnet")} title="Telnet (Alt+2)">
           <Radio size={14} /> Telnet
         </button>
-        <button className={protocol === "serial" ? "active" : ""} onClick={() => setProtocol("serial")}>
+        <button className={protocol === "serial" ? "active" : ""} onClick={() => setProtocol("serial")} title="Serial (Alt+3)">
           <Cpu size={14} /> Serial
         </button>
-        <button className={protocol === "ftp" ? "active" : ""} onClick={() => setProtocol("ftp")}>
+        <button className={protocol === "ftp" ? "active" : ""} onClick={() => setProtocol("ftp")} title="FTP (Alt+4)">
           <Server size={14} /> FTP
         </button>
-        <button className={protocol === "local" ? "active" : ""} onClick={() => setProtocol("local")}>
+        <button className={protocol === "local" ? "active" : ""} onClick={() => setProtocol("local")} title="Lokal (Alt+5)">
           <Monitor size={14} /> Lokal
         </button>
-        <button className="cancel" onClick={onCancel} title="Batal">
+        <button className="cancel" onClick={onCancel} title="Batal (Esc)">
           <X size={14} />
         </button>
       </div>
@@ -126,13 +144,12 @@ export function NewSessionDialog({
 
       {protocol === "telnet" && (
         <TelnetForm
-          onConnect={(host, port, username, password) => {
-            const logging = getLoggingSetting();
+          onConnect={(host, port, username, password, enablePassword) => {
             onCreate({
               key: getNextTabKey(),
               title: `${host}:${port}`,
               protocol: "telnet",
-              open: (onOutput) => openTelnet(host, port, onOutput, logging, username, password),
+              open: (onOutput) => openTelnet(host, port, onOutput, enableLogging, username, password, enablePassword),
             });
           }}
         />
@@ -150,17 +167,18 @@ export function NewSessionDialog({
 function TelnetForm({
   onConnect,
 }: {
-  onConnect: (host: string, port: number, username?: string, password?: string) => void;
+  onConnect: (host: string, port: number, username?: string, password?: string, enablePassword?: string) => void;
 }) {
   const [host, setHost] = useState("");
   const [port, setPort] = useState(23);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [enablePassword, setEnablePassword] = useState("");
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!host) return;
-    onConnect(host, port, username || undefined, password || undefined);
+    onConnect(host, port, username || undefined, password || undefined, enablePassword || undefined);
   };
 
   return (
@@ -199,6 +217,15 @@ function TelnetForm({
           />
         </label>
       </div>
+      <label>
+        Password Enable / Cisco Auto-Enable (opsional)
+        <input
+          type="password"
+          value={enablePassword}
+          onChange={(e) => setEnablePassword(e.target.value)}
+          placeholder="Otomatis masuk mode # saat terdeteksi prompt >"
+        />
+      </label>
       <button type="submit" className="connect-btn">
         Connect
       </button>

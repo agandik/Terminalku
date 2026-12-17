@@ -9,7 +9,8 @@ interface SerialFormProps {
     dataBits: number,
     parity: string,
     stopBits: number,
-    enableLogging?: boolean
+    enableLogging?: boolean,
+    enablePassword?: string
   ) => void;
   onCancel?: () => void;
 }
@@ -22,6 +23,7 @@ export function SerialForm({ onConnect, onCancel }: SerialFormProps) {
   const [parity, setParity] = useState("none");
   const [stopBits, setStopBits] = useState(1);
   const [enableLogging] = useState(false);
+  const [enablePassword, setEnablePassword] = useState("");
   if (onCancel) {
     // optional cancel handler
   }
@@ -74,7 +76,7 @@ export function SerialForm({ onConnect, onCancel }: SerialFormProps) {
       alert("Harap pilih port serial terlebih dahulu!");
       return;
     }
-    onConnect(selectedPort, baudRate, dataBits, parity, stopBits, enableLogging);
+    onConnect(selectedPort, baudRate, dataBits, parity, stopBits, enableLogging, enablePassword || undefined);
   };
 
   return (
@@ -301,6 +303,16 @@ export function SerialForm({ onConnect, onCancel }: SerialFormProps) {
           </select>
         </label>
       </div>
+
+      <label>
+        Password Enable / Cisco Auto-Enable (opsional)
+        <input
+          type="password"
+          value={enablePassword}
+          onChange={(e) => setEnablePassword(e.target.value)}
+          placeholder="Otomatis masuk mode # saat terdeteksi prompt >"
+        />
+      </label>
 
       <button type="submit" className="connect-btn" disabled={!selectedPort}>
         Connect

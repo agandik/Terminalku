@@ -58,6 +58,7 @@ fn send(output: &OutputChannel, id: SessionId, data: &[u8]) -> Result<(), String
         .send(SessionOutput {
             session_id: id,
             data_b64,
+            detected_vendor: None,
         })
         .map_err(|e| e.to_string())
 }

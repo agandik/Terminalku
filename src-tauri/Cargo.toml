@@ -44,6 +44,8 @@ webpki-roots = "0.22"
 async-tls = "0.13"
 portable-pty = "0.8"
 zeroize = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
+rustls_23 = { package = "rustls", version = "0.23", default-features = false, features = ["ring", "std"] }
 
 # Tuning build rilis (D-30): footprint kecil sesuai PRD §7.
 [profile.release]

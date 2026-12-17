@@ -1,14 +1,15 @@
 //! Sesi Serial: Komunikasi asinkron via tokio-serial (D-5).
 //! Menyalurkan keystroke dari UI ke serial port, dan sebaliknya.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use base64::Engine;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tokio_serial::{DataBits, FlowControl, Parity, SerialStream, StopBits};
 use tauri::Emitter;
 
-use super::{OutputChannel, Session, SessionId, SessionOutput};
+use super::output_processor::SessionOutputPipeline;
+use super::{OutputChannel, Session, SessionId};
 
 enum Cmd {
     Write(Vec<u8>),
@@ -18,6 +19,7 @@ enum Cmd {
 pub struct SerialSession {
     tx: mpsc::UnboundedSender<Cmd>,
     task: tokio::task::JoinHandle<()>,
+    redetect_vendor: Arc<AtomicBool>,
 }
 
 impl Session for SerialSession {
@@ -38,6 +40,10 @@ impl Session for SerialSession {
         Ok(())
     }
 
+    fn reset_vendor_detection(&mut self) {
+        self.redetect_vendor.store(true, Ordering::Relaxed);
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -55,8 +61,10 @@ pub async fn open(
     data_bits: u8,
     parity: String,
     stop_bits: u8,
+    enable_password: Option<String>,
     log_file_path: Option<String>,
     force_release: bool,
+    cli_highlight: Arc<AtomicBool>,
     output: OutputChannel,
 ) -> Result<SerialSession, String> {
     let mut builder = tokio_serial::new(&port_name, baud_rate);
@@ -143,6 +151,9 @@ pub async fn open(
         None
     };
 
+    let (mut pipeline, redetect_vendor) =
+        SessionOutputPipeline::new(id, output, cli_highlight);
+    let mut auto_enable = super::AutoEnableTracker::new(enable_password);
     let (tx, mut rx) = mpsc::unbounded_channel::<Cmd>();
     let task = tokio::spawn(async move {
         let mut buf = [0u8; 4096];
@@ -152,11 +163,21 @@ pub async fn open(
                     Some(Cmd::Write(data)) => {
                         if writer.write_all(&data).await.is_err() { break; }
                     }
-                    Some(Cmd::Close) | None => break,
+                    Some(Cmd::Close) | None => {
+                        pipeline.flush();
+                        break;
+                    }
+                },
+                _ = async {
+                    if let Some(deadline) = pipeline.next_flush_deadline() {
+                        tokio::time::sleep_until(deadline).await;
+                    }
+                }, if pipeline.next_flush_deadline().is_some() => {
+                    pipeline.flush();
                 },
                 n = reader.read(&mut buf) => match n {
                     Ok(0) | Err(_) => {
-                        send(&output, id, b"\r\n[koneksi ditutup]\r\n");
+                        pipeline.send_raw(b"\r\n[koneksi ditutup]\r\n");
                         break;
                     }
                     Ok(n) => {
@@ -172,7 +193,10 @@ pub async fn open(
                                     let _ = f.write_all(&clean_data);
                                 }
                             }
-                            send(&output, id, &clean_data);
+                            pipeline.send_processed(&clean_data);
+                            if let Some(reply) = auto_enable.feed(&clean_data) {
+                                let _ = writer.write_all(&reply).await;
+                            }
                         }
                     }
                 }
@@ -183,10 +207,5 @@ pub async fn open(
         let _ = app.emit("session-terminated", id);
     });
 
-    Ok(SerialSession { tx, task })
-}
-
-fn send(output: &OutputChannel, id: SessionId, data: &[u8]) {
-    let data_b64 = base64::engine::general_purpose::STANDARD.encode(data);
-    let _ = output.send(SessionOutput { session_id: id, data_b64 });
+    Ok(SerialSession { tx, task, redetect_vendor })
 }

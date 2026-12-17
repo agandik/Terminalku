@@ -1,11 +1,11 @@
-import { useState, useEffect } from "react";
-import { RefreshCw, ArrowLeft, FolderOpen } from "lucide-react";
-import type { Profile, Protocol, DeviceVendor } from "../lib/types";
-import { listSerialPorts, listProfiles, detectSerialBaudRate, fixSerialPermissions, checkDialoutPermission, type SerialPortDetail } from "../lib/ipc";
+import { useState, useEffect, useRef } from "react";
+import { RefreshCw, ArrowLeft, FolderOpen, CloudUpload } from "lucide-react";
+import type { Profile, Protocol, DeviceVendor, NcmDeviceSummary } from "../lib/types";
+import { listSerialPorts, listProfiles, detectSerialBaudRate, fixSerialPermissions, checkDialoutPermission, ncmFetchDevices, type SerialPortDetail } from "../lib/ipc";
 
 interface ProfileFormProps {
   profile?: Profile;
-  onSave: (profile: Profile, password?: string) => void;
+  onSave: (profile: Profile, password?: string, enablePassword?: string) => void;
   onCancel: () => void;
 }
 
@@ -23,6 +23,8 @@ export function ProfileForm({ profile, onSave, onCancel }: ProfileFormProps) {
   const [keyPath, setKeyPath] = useState("");
   const [password, setPassword] = useState("");
   const [passphrase, setPassphrase] = useState("");
+  const [useAutoEnable, setUseAutoEnable] = useState(Boolean(profile?.has_enable_password));
+  const [enablePassword, setEnablePassword] = useState("");
 
   // Serial fields
   const [ports, setPorts] = useState<SerialPortDetail[]>([]);
@@ -43,6 +45,29 @@ export function ProfileForm({ profile, onSave, onCancel }: ProfileFormProps) {
 
   // Vendor field
   const [deviceVendor, setDeviceVendor] = useState<DeviceVendor>("auto");
+
+  // NCM Sync fields (Fase 19, D-39)
+  const [ncmSyncEnabled, setNcmSyncEnabled] = useState(Boolean(profile?.ncm_sync_enabled));
+  const [ncmDeviceId, setNcmDeviceId] = useState(profile?.ncm_device_id || "");
+  const [ncmDevices, setNcmDevices] = useState<NcmDeviceSummary[]>([]);
+  const [loadingNcmDevices, setLoadingNcmDevices] = useState(false);
+  const [ncmLoadErr, setNcmLoadErr] = useState<string | null>(null);
+
+  const loadNcmDevices = async (showError = false) => {
+    setLoadingNcmDevices(true);
+    if (showError) setNcmLoadErr(null);
+    try {
+      const res = await ncmFetchDevices();
+      setNcmDevices(res.devices || []);
+      setNcmLoadErr(null);
+    } catch (err) {
+      if (showError) {
+        setNcmLoadErr(typeof err === "string" ? err : String(err));
+      }
+    } finally {
+      setLoadingNcmDevices(false);
+    }
+  };
 
   // Ambil grup yang sudah ada dari database SQLite
   useEffect(() => {
@@ -98,6 +123,8 @@ export function ProfileForm({ profile, onSave, onCancel }: ProfileFormProps) {
   useEffect(() => {
     if (protocol === "serial") {
       fetchPorts();
+    } else if (protocol === "ssh" || protocol === "telnet") {
+      void loadNcmDevices(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [protocol]);
@@ -114,6 +141,8 @@ export function ProfileForm({ profile, onSave, onCancel }: ProfileFormProps) {
       setKeyPath(profile.key_path);
       setPassword(""); // Password tidak dimuat demi keamanan
       setPassphrase("");
+      setUseAutoEnable(Boolean(profile.has_enable_password));
+      setEnablePassword("");
 
       // Serial fields
       setSerialPort(profile.serial_port || "");
@@ -130,6 +159,9 @@ export function ProfileForm({ profile, onSave, onCancel }: ProfileFormProps) {
       setDeviceVendor(profile.device_vendor || "auto");
       // Logging
       setEnableLogging(profile.enable_logging || false);
+      // NCM Sync
+      setNcmSyncEnabled(Boolean(profile.ncm_sync_enabled));
+      setNcmDeviceId(profile.ncm_device_id || "");
     } else {
       setName("");
       setGroupPath("");
@@ -141,6 +173,8 @@ export function ProfileForm({ profile, onSave, onCancel }: ProfileFormProps) {
       setKeyPath("");
       setPassword("");
       setPassphrase("");
+      setUseAutoEnable(false);
+      setEnablePassword("");
 
       // Serial default
       setSerialPort("");
@@ -151,6 +185,10 @@ export function ProfileForm({ profile, onSave, onCancel }: ProfileFormProps) {
 
       // FTP default
       setFtps(false);
+      setFtpsInsecure(false);
+      setEnableLogging(false);
+      setNcmSyncEnabled(false);
+      setNcmDeviceId("");
 
       // Vendor default
       setDeviceVendor("auto");
@@ -241,6 +279,28 @@ export function ProfileForm({ profile, onSave, onCancel }: ProfileFormProps) {
       pwdToSave = ""; // delete existing
     }
 
+    let hasEnablePassword = false;
+    let enablePwdToSave: string | undefined = undefined;
+    if ((protocol === "ssh" || protocol === "telnet" || protocol === "serial") && useAutoEnable) {
+      if (enablePassword) {
+        hasEnablePassword = true;
+        enablePwdToSave = enablePassword;
+      } else if (profile?.has_enable_password) {
+        hasEnablePassword = true;
+        enablePwdToSave = undefined; // keep existing in keyring
+      } else {
+        hasEnablePassword = false;
+        enablePwdToSave = "";
+      }
+    } else {
+      hasEnablePassword = false;
+      enablePwdToSave = ""; // delete from keyring if previously set
+    }
+
+    const isNcmCapable = protocol === "ssh" || protocol === "telnet";
+    const normalizedNcmId = isNcmCapable && ncmDeviceId.trim() ? ncmDeviceId.trim() : null;
+    const keepSyncMeta = normalizedNcmId && normalizedNcmId === (profile?.ncm_device_id || null);
+
     const updatedProfile: Profile = {
       id,
       name,
@@ -252,6 +312,7 @@ export function ProfileForm({ profile, onSave, onCancel }: ProfileFormProps) {
       auth_method: protocol === "ssh" ? authMethod : "password",
       key_path: protocol === "ssh" && authMethod === "key" ? keyPath : "",
       has_password: hasPassword,
+      has_enable_password: hasEnablePassword,
       // Serial
       serial_port: protocol === "serial" ? serialPort : "",
       baud_rate: protocol === "serial" ? baudRate : 9600,
@@ -266,16 +327,48 @@ export function ProfileForm({ profile, onSave, onCancel }: ProfileFormProps) {
       // Misc
       legacy_mode: profile?.legacy_mode || false,
       enable_logging: enableLogging,
+      // NCM Sync
+      ncm_device_id: normalizedNcmId,
+      ncm_sync_enabled: Boolean(normalizedNcmId && ncmSyncEnabled),
+      ncm_last_sync_at: keepSyncMeta ? (profile?.ncm_last_sync_at ?? null) : null,
+      ncm_last_status: keepSyncMeta ? (profile?.ncm_last_status ?? null) : null,
       created_at: profile?.created_at || now,
       updated_at: now,
     };
 
-    onSave(updatedProfile, pwdToSave);
+    onSave(updatedProfile, pwdToSave, enablePwdToSave);
   };
 
+  const formRef = useRef<HTMLFormElement>(null);
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onCancelRef.current();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        e.stopPropagation();
+        formRef.current?.requestSubmit();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, []);
+
   return (
-    <div className="profile-form-overlay">
-      <form className="conn-form profile-form" onSubmit={handleSubmit}>
+    <div className="profile-form-overlay" onClick={onCancel}>
+      <form
+        ref={formRef}
+        className="conn-form profile-form"
+        onSubmit={handleSubmit}
+        onClick={(e) => e.stopPropagation()}
+      >
         <h2>{profile ? "Edit Profil Koneksi" : "Profil Koneksi Baru"}</h2>
 
         <div className="form-grid">
@@ -286,6 +379,7 @@ export function ProfileForm({ profile, onSave, onCancel }: ProfileFormProps) {
               onChange={(e) => setName(e.target.value)}
               placeholder="misal: Router Core 7606 / Server Web"
               required
+              autoFocus
             />
           </label>
 
@@ -799,6 +893,117 @@ export function ProfileForm({ profile, onSave, onCancel }: ProfileFormProps) {
           </>
         )}
 
+        {/* ─── Cisco Auto-Enable Password (D-36) ─── */}
+        {(protocol === "ssh" || protocol === "telnet" || protocol === "serial") && (
+          <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid var(--border)" }}>
+            <div className="row checkbox-row">
+              <label className="checkbox-label" style={{ display: "flex", gap: "8px", alignItems: "center", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={useAutoEnable}
+                  onChange={(e) => setUseAutoEnable(e.target.checked)}
+                />
+                <span>⚡ Auto-Enable Cisco (otomatis kirim <code>enable</code> + password saat prompt <code>&gt;</code>)</span>
+              </label>
+            </div>
+            {useAutoEnable && (
+              <label style={{ display: "block", marginTop: "8px" }}>
+                Password Enable {profile?.has_enable_password && "(Biarkan kosong jika tidak ingin mengubah)"}
+                <input
+                  type="password"
+                  value={enablePassword}
+                  onChange={(e) => setEnablePassword(e.target.value)}
+                  placeholder={profile?.has_enable_password ? "••••••••" : "Masukkan password enable Cisco"}
+                  required={!profile?.has_enable_password}
+                />
+              </label>
+            )}
+          </div>
+        )}
+
+        {/* ─── NCM Sync Read-Only (Fase 19, D-39) ─── */}
+        {(protocol === "ssh" || protocol === "telnet") && (
+          <div style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid var(--border)" }}>
+            <div className="row checkbox-row">
+              <label className="checkbox-label" style={{ display: "flex", gap: "8px", alignItems: "center", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={ncmSyncEnabled}
+                  onChange={(e) => setNcmSyncEnabled(e.target.checked)}
+                />
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <CloudUpload size={14} /> Aktifkan Click-to-Sync Read-Only ke NCM
+                </span>
+              </label>
+            </div>
+
+            {(ncmSyncEnabled || ncmDeviceId) && (
+              <div style={{ marginTop: "8px", display: "flex", flexDirection: "column", gap: "6px" }}>
+                <label>
+                  Perangkat Target di NCM
+                  <div style={{ display: "flex", gap: "8px" }}>
+                    <select
+                      value={ncmDeviceId}
+                      onChange={(e) => {
+                        setNcmDeviceId(e.target.value);
+                        if (e.target.value && !ncmSyncEnabled) setNcmSyncEnabled(true);
+                      }}
+                      style={{ flex: 1 }}
+                    >
+                      <option value="">-- Tidak ditautkan ke NCM --</option>
+                      {ncmDeviceId && !ncmDevices.some((d) => d.id === ncmDeviceId) && (
+                        <option value={ncmDeviceId}>Tautan tersimpan ({ncmDeviceId})</option>
+                      )}
+                      {ncmDevices.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.label} ({d.mgmt || d.ips[0] || d.id}) · {d.vendor}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => void loadNcmDevices(true)}
+                      disabled={loadingNcmDevices}
+                      title="Muat ulang daftar perangkat NCM"
+                      style={{
+                        padding: "8px 10px",
+                        background: "var(--bg-surface-2)",
+                        border: "1px solid var(--border-strong)",
+                        color: "var(--text)",
+                        borderRadius: "4px",
+                        cursor: "pointer",
+                        display: "flex",
+                        alignItems: "center",
+                      }}
+                    >
+                      <RefreshCw size={14} className={loadingNcmDevices ? "spin" : ""} />
+                    </button>
+                  </div>
+                </label>
+
+                {ncmLoadErr && (
+                  <div style={{ fontSize: "11px", color: "var(--err)" }}>{ncmLoadErr}</div>
+                )}
+
+                {profile?.ncm_last_sync_at && (
+                  <div style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+                    Sync terakhir:{" "}
+                    <strong>{new Date(profile.ncm_last_sync_at).toLocaleString()}</strong> ·{" "}
+                    <span
+                      style={{
+                        color: profile.ncm_last_status === "ok" ? "var(--ok)" : "var(--err)",
+                        fontWeight: 600,
+                      }}
+                    >
+                      {profile.ncm_last_status || "-"}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* ─── Rekam Sesi (Fase 15) ─── */}
         <div className="row checkbox-row" style={{ marginTop: "12px", paddingTop: "12px", borderTop: "1px solid var(--border)" }}>
           <label className="checkbox-label" style={{ display: "flex", gap: "8px", alignItems: "center", cursor: "pointer" }}>
@@ -808,10 +1013,10 @@ export function ProfileForm({ profile, onSave, onCancel }: ProfileFormProps) {
         </div>
 
         <div className="form-actions row">
-          <button type="submit" className="connect-btn">
+          <button type="submit" className="connect-btn" title="Simpan (Ctrl+S)">
             Simpan
           </button>
-          <button type="button" className="cancel-btn" onClick={onCancel}>
+          <button type="button" className="cancel-btn" onClick={onCancel} title="Batal (Esc)">
             Batal
           </button>
         </div>

@@ -3,12 +3,14 @@
 //! Byte I/O diteruskan ke UI persis seperti sesi SSH/Telnet.
 
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread;
 
-use base64::Engine;
 use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
 
-use super::{OutputChannel, Session, SessionId, SessionOutput};
+use super::output_processor::SessionOutputPipeline;
+use super::{OutputChannel, Session, SessionId};
 
 pub struct LocalPtySession {
     /// id sesi (dipakai untuk identifikasi, prefiks _ agar tidak picu dead_code warning).
@@ -19,6 +21,7 @@ pub struct LocalPtySession {
     master: Box<dyn portable_pty::MasterPty + Send>,
     /// Handle child process; drop-nya akan mengakhiri proses shell.
     _child: Box<dyn portable_pty::Child + Send + Sync>,
+    redetect_vendor: Arc<AtomicBool>,
 }
 
 impl LocalPtySession {
@@ -26,6 +29,7 @@ impl LocalPtySession {
     pub fn new(
         id: SessionId,
         output: OutputChannel,
+        cli_highlight: Arc<AtomicBool>,
         cols: u16,
         rows: u16,
     ) -> Result<Self, String> {
@@ -63,20 +67,44 @@ impl LocalPtySession {
             .take_writer()
             .map_err(|e| format!("Gagal membuat writer PTY: {e}"))?;
 
-        // Thread terpisah: terus baca output PTY → kirim ke UI via Channel
+        let (mut pipeline, redetect_vendor) =
+            SessionOutputPipeline::new(id, output, cli_highlight);
+        let (data_tx, mut data_rx) = tokio::sync::mpsc::unbounded_channel::<Option<Vec<u8>>>();
+
+        // Thread terpisah: terus baca output PTY → teruskan ke task Tokio untuk batching
         thread::spawn(move || {
             let mut buf = [0u8; 4096];
             loop {
                 match reader.read(&mut buf) {
-                    Ok(0) | Err(_) => break,
+                    Ok(0) | Err(_) => {
+                        let _ = data_tx.send(None);
+                        break;
+                    }
                     Ok(n) => {
-                        let data_b64 =
-                            base64::engine::general_purpose::STANDARD.encode(&buf[..n]);
-                        // Abaikan error bila channel sudah ditutup (tab sudah ditutup)
-                        let _ = output.send(SessionOutput {
-                            session_id: id,
-                            data_b64,
-                        });
+                        if data_tx.send(Some(buf[..n].to_vec())).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = async {
+                        if let Some(deadline) = pipeline.next_flush_deadline() {
+                            tokio::time::sleep_until(deadline).await;
+                        }
+                    }, if pipeline.next_flush_deadline().is_some() => {
+                        pipeline.flush();
+                    },
+                    maybe_data = data_rx.recv() => match maybe_data {
+                        Some(Some(bytes)) => pipeline.send_processed(&bytes),
+                        Some(None) | None => {
+                            pipeline.flush();
+                            break;
+                        }
                     }
                 }
             }
@@ -87,6 +115,7 @@ impl LocalPtySession {
             writer,
             master: pair.master,
             _child: child,
+            redetect_vendor,
         })
     }
 }
@@ -114,6 +143,10 @@ impl Session for LocalPtySession {
         // jika gagal tidak masalah — _child akan di-drop dan OS membersihkan.
         let _ = self.writer.write_all(b"\x04");
         Ok(())
+    }
+
+    fn reset_vendor_detection(&mut self) {
+        self.redetect_vendor.store(true, Ordering::Relaxed);
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

@@ -16,6 +16,7 @@ export function ConnectionForm({ onConnect }: { onConnect: (cfg: SshConfig) => v
   const [password, setPassword] = useState("");
   const [keyPath, setKeyPath] = useState("");
   const [passphrase, setPassphrase] = useState("");
+  const [enablePassword, setEnablePassword] = useState("");
 
   const handleBrowseKey = async () => {
     try {
@@ -43,6 +44,7 @@ export function ConnectionForm({ onConnect }: { onConnect: (cfg: SshConfig) => v
       password: authMode === "password" ? password : undefined,
       keyPath: authMode === "key" ? keyPath : undefined,
       passphrase: authMode === "key" ? passphrase || undefined : undefined,
+      enablePassword: enablePassword || undefined,
     });
   };
 
@@ -119,6 +121,16 @@ export function ConnectionForm({ onConnect }: { onConnect: (cfg: SshConfig) => v
           </label>
         </>
       )}
+
+      <label>
+        Password Enable / Cisco Auto-Enable (opsional)
+        <input
+          type="password"
+          value={enablePassword}
+          onChange={(e) => setEnablePassword(e.target.value)}
+          placeholder="Otomatis masuk mode # saat terdeteksi prompt >"
+        />
+      </label>
 
       <button type="submit" className="connect-btn">Connect</button>
     </form>

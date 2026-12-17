@@ -478,14 +478,70 @@ export function FtpBrowser({ sessionId }: FtpBrowserProps) {
     }
   };
 
-  // --- Keyboard Shortcuts Listener (Ctrl+C, Ctrl+V, Backspace, Delete, Enter, F5) ---
+  // --- Keyboard Shortcuts Listener (Tab, Arrow, Backspace, Delete, Enter, Ctrl+C/V, F5, Alt+Arrow) ---
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Abaikan jika fokus di elemen input teks
+      if (contextMenu.visible && e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setContextMenu((prev) => ({ ...prev, visible: false }));
+        return;
+      }
+
+      // Jangan jalankan shortcut FTP bila ada modal dialog yang sedang terbuka
+      if (
+        document.querySelector(
+          ".profile-form-overlay, .cmd-palette-overlay, .update-modal-overlay",
+        )
+      ) {
+        return;
+      }
+
+      // Abaikan jika fokus di elemen input teks / textarea
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement
       ) {
+        return;
+      }
+
+      // Tab -> Pindah fokus antar pane Lokal & Remote
+      if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setActivePane((prev) => (prev === "local" ? "remote" : "local"));
+        return;
+      }
+
+      // Alt+Left / Alt+Right -> Riwayat Back / Forward pada pane aktif
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "ArrowLeft") {
+        e.preventDefault();
+        if (activePane === "local") handleLocalBack();
+        else void handleRemoteBack();
+        return;
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "ArrowRight") {
+        e.preventDefault();
+        if (activePane === "local") handleLocalForward();
+        else void handleRemoteForward();
+        return;
+      }
+
+      // ArrowDown / ArrowUp -> Pilih item atas/bawah di pane aktif
+      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        const list = activePane === "local" ? localFiles : remoteFiles;
+        if (list.length === 0) return;
+        const current = activePane === "local" ? selectedLocal : selectedRemote;
+        const curIdx = current ? list.findIndex((f) => f.name === current) : -1;
+        const delta = e.key === "ArrowDown" ? 1 : -1;
+        const nextIdx =
+          curIdx === -1
+            ? delta > 0
+              ? 0
+              : list.length - 1
+            : (curIdx + delta + list.length) % list.length;
+        if (activePane === "local") setSelectedLocal(list[nextIdx].name);
+        else setSelectedRemote(list[nextIdx].name);
         return;
       }
 
@@ -559,6 +615,9 @@ export function FtpBrowser({ sessionId }: FtpBrowserProps) {
     clipboard,
     localPath,
     remotePath,
+    localHistIdx,
+    remoteHistIdx,
+    contextMenu.visible,
   ]);
 
   // --- Drag and Drop Handlers (Drag to Copy) ---

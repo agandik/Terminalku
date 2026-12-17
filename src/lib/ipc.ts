@@ -2,7 +2,19 @@
 // agar nama command & bentuk argumen terpusat di satu tempat.
 
 import { invoke, Channel } from "@tauri-apps/api/core";
-import type { SessionId, SessionOutput, Profile, FileEntry, Snippet } from "./types";
+import type {
+  SessionId,
+  SessionOutput,
+  DeviceVendor,
+  Profile,
+  FileEntry,
+  Snippet,
+  NcmConfig,
+  NcmDevicesSummaryResponse,
+  NcmAutoMatchItem,
+  NcmSyncResult,
+  SyncProgressEvent,
+} from "./types";
 
 // --- base64 helpers (byte mentah ⇄ string) ---
 // Byte dilewatkan mentah; xterm.js yang men-decode ke teks.
@@ -24,10 +36,10 @@ export function base64ToBytes(b64: string): Uint8Array {
  * Mengembalikan session_id.
  */
 export async function openLoopback(
-  onOutput: (bytes: Uint8Array) => void,
+  onOutput: (bytes: Uint8Array, detectedVendor?: DeviceVendor) => void,
 ): Promise<SessionId> {
   const output = new Channel<SessionOutput>();
-  output.onmessage = (msg) => onOutput(base64ToBytes(msg.data_b64));
+  output.onmessage = (msg) => onOutput(base64ToBytes(msg.data_b64), msg.detected_vendor);
   return invoke<SessionId>("session_open_loopback", { output });
 }
 
@@ -37,12 +49,12 @@ export async function openLoopback(
  * `cols` dan `rows` adalah ukuran PTY awal (disinkronkan saat xterm.js mount).
  */
 export async function openLocalTerminal(
-  onOutput: (bytes: Uint8Array) => void,
+  onOutput: (bytes: Uint8Array, detectedVendor?: DeviceVendor) => void,
   cols = 80,
   rows = 24,
 ): Promise<SessionId> {
   const output = new Channel<SessionOutput>();
-  output.onmessage = (msg) => onOutput(base64ToBytes(msg.data_b64));
+  output.onmessage = (msg) => onOutput(base64ToBytes(msg.data_b64), msg.detected_vendor);
   return invoke<SessionId>("session_open_local", { output, cols, rows });
 }
 
@@ -54,6 +66,7 @@ export interface SshConfig {
   password?: string;
   keyPath?: string;
   passphrase?: string;
+  enablePassword?: string;
 }
 
 /**
@@ -62,11 +75,11 @@ export interface SshConfig {
  */
 export async function openSsh(
   cfg: SshConfig,
-  onOutput: (bytes: Uint8Array) => void,
+  onOutput: (bytes: Uint8Array, detectedVendor?: DeviceVendor) => void,
   enableLogging = false,
 ): Promise<SessionId> {
   const output = new Channel<SessionOutput>();
-  output.onmessage = (msg) => onOutput(base64ToBytes(msg.data_b64));
+  output.onmessage = (msg) => onOutput(base64ToBytes(msg.data_b64), msg.detected_vendor);
   return invoke<SessionId>("session_open_ssh", {
     output,
     host: cfg.host,
@@ -75,6 +88,7 @@ export async function openSsh(
     password: cfg.password ?? null,
     keyPath: cfg.keyPath ?? null,
     passphrase: cfg.passphrase ?? null,
+    enablePassword: cfg.enablePassword ?? null,
     enableLogging,
   });
 }
@@ -85,19 +99,21 @@ export async function openSsh(
 export async function openTelnet(
   host: string,
   port: number,
-  onOutput: (bytes: Uint8Array) => void,
+  onOutput: (bytes: Uint8Array, detectedVendor?: DeviceVendor) => void,
   enableLogging = false,
   username?: string,
   password?: string,
+  enablePassword?: string,
 ): Promise<SessionId> {
   const output = new Channel<SessionOutput>();
-  output.onmessage = (msg) => onOutput(base64ToBytes(msg.data_b64));
+  output.onmessage = (msg) => onOutput(base64ToBytes(msg.data_b64), msg.detected_vendor);
   return invoke<SessionId>("session_open_telnet", {
     output,
     host,
     port,
     username: username ?? null,
     password: password ?? null,
+    enablePassword: enablePassword ?? null,
     enableLogging,
   });
 }
@@ -117,6 +133,16 @@ export function sessionClose(sessionId: SessionId): Promise<void> {
   return invoke("session_close", { sessionId });
 }
 
+/** Aktifkan/nonaktifkan pewarnaan sintaks Network CLI di backend Rust secara live. */
+export function sessionSetCliHighlight(enabled: boolean): Promise<void> {
+  return invoke("session_set_cli_highlight", { enabled });
+}
+
+/** Minta backend Rust mendeteksi ulang vendor/OS pada sesi aktif. */
+export function sessionRedetectVendor(id: SessionId): Promise<void> {
+  return invoke("session_redetect_vendor", { id });
+}
+
 // --- CRUD Profil & Sesi Satu-Klik ---
 
 /** Ambil semua profil koneksi dari SQLite. */
@@ -125,13 +151,29 @@ export function listProfiles(): Promise<Profile[]> {
 }
 
 /** Buat profil koneksi baru. */
-export function createProfile(profile: Profile, password?: string): Promise<void> {
-  return invoke("profile_create", { profile, password: password || null });
+export function createProfile(
+  profile: Profile,
+  password?: string,
+  enablePassword?: string,
+): Promise<void> {
+  return invoke("profile_create", {
+    profile,
+    password: password || null,
+    enablePassword: enablePassword || null,
+  });
 }
 
 /** Update profil koneksi yang sudah ada. */
-export function updateProfile(profile: Profile, password?: string): Promise<void> {
-  return invoke("profile_update", { profile, password: password !== undefined ? password : null });
+export function updateProfile(
+  profile: Profile,
+  password?: string,
+  enablePassword?: string,
+): Promise<void> {
+  return invoke("profile_update", {
+    profile,
+    password: password !== undefined ? password : null,
+    enablePassword: enablePassword !== undefined ? enablePassword : null,
+  });
 }
 
 /** Hapus profil koneksi. */
@@ -142,11 +184,11 @@ export function deleteProfile(id: string): Promise<void> {
 /** Buka koneksi langsung dari profil (sekali klik). */
 export function openSessionFromProfile(
   profileId: string,
-  onOutput: (bytes: Uint8Array) => void,
+  onOutput: (bytes: Uint8Array, detectedVendor?: DeviceVendor) => void,
   enableLogging = false,
 ): Promise<SessionId> {
   const output = new Channel<SessionOutput>();
-  output.onmessage = (msg) => onOutput(base64ToBytes(msg.data_b64));
+  output.onmessage = (msg) => onOutput(base64ToBytes(msg.data_b64), msg.detected_vendor);
   return invoke<SessionId>("session_open_from_profile", { profileId, output, enableLogging });
 }
 
@@ -169,12 +211,13 @@ export function openSerial(
   dataBits: number,
   parity: string,
   stopBits: number,
-  onOutput: (bytes: Uint8Array) => void,
+  onOutput: (bytes: Uint8Array, detectedVendor?: DeviceVendor) => void,
   enableLogging = false,
   forceRelease = false,
+  enablePassword?: string,
 ): Promise<SessionId> {
   const output = new Channel<SessionOutput>();
-  output.onmessage = (msg) => onOutput(base64ToBytes(msg.data_b64));
+  output.onmessage = (msg) => onOutput(base64ToBytes(msg.data_b64), msg.detected_vendor);
   return invoke<SessionId>("session_open_serial", {
     output,
     portName,
@@ -182,6 +225,7 @@ export function openSerial(
     dataBits,
     parity,
     stopBits,
+    enablePassword: enablePassword ?? null,
     enableLogging,
     forceRelease,
   });
@@ -357,4 +401,138 @@ export async function importProfilesFromFile(): Promise<number | null> {
   // Backend yang membaca file & parse JSON.
   return invoke<number>("import_profiles", { path: selected });
 }
+
+// ─── Fase 18 — App Lock / Master Password (D-35) ──────────────────────────────
+
+/** Cek apakah App Lock sedang aktif. */
+export function getAppLockStatus(): Promise<boolean> {
+  return invoke<boolean>("app_lock_status");
+}
+
+/** Pasang atau ubah Master Password aplikasi. */
+export function setAppLockPassword(
+  newPassword: string,
+  currentPassword?: string,
+): Promise<void> {
+  return invoke("app_lock_set", {
+    currentPassword: currentPassword ?? null,
+    newPassword,
+  });
+}
+
+/** Verifikasi Master Password untuk membuka kunci aplikasi. */
+export function verifyAppLockPassword(password: string): Promise<boolean> {
+  return invoke<boolean>("app_lock_verify", { password });
+}
+
+/** Nonaktifkan App Lock (memerlukan verifikasi password saat ini). */
+export function disableAppLock(currentPassword: string): Promise<void> {
+  return invoke("app_lock_disable", { currentPassword });
+}
+
+// ─── Fase 19 — NCM Click-to-Sync Read-Only (D-37..D-40) ───────────────────────
+
+/** Ambil konfigurasi NCM (URL & Strict Mode; token tetap di OS Keyring). */
+export function ncmGetConfig(): Promise<NcmConfig> {
+  return invoke<NcmConfig>("ncm_get_config");
+}
+
+/** Simpan URL, Strict Mode, dan (opsional) API Token NCM baru ke OS Keyring. */
+export function ncmSaveConfig(
+  url: string,
+  token: string | undefined,
+  strictMode: boolean,
+): Promise<void> {
+  return invoke("ncm_save_config", {
+    url,
+    token: token && token.trim().length > 0 ? token.trim() : null,
+    strictMode,
+  });
+}
+
+/** Hapus API Token NCM dari OS Keyring. */
+export function ncmDeleteToken(): Promise<void> {
+  return invoke("ncm_delete_token");
+}
+
+/** Ambil daftar ringkasan perangkat dari server NCM (`GET /api/devices/summary`). */
+export function ncmFetchDevices(
+  urlOverride?: string,
+  tokenOverride?: string,
+): Promise<NcmDevicesSummaryResponse> {
+  return invoke<NcmDevicesSummaryResponse>("ncm_fetch_devices", {
+    urlOverride: urlOverride?.trim() || null,
+    tokenOverride: tokenOverride?.trim() || null,
+  });
+}
+
+/** Uji koneksi NCM & cocokkan `profile.host` ↔ `device.ips` (opsional langsung simpan mapping). */
+export function ncmAutoMatchProfiles(
+  apply: boolean,
+  urlOverride?: string,
+  tokenOverride?: string,
+): Promise<NcmAutoMatchItem[]> {
+  return invoke<NcmAutoMatchItem[]>("ncm_auto_match_profiles", {
+    apply,
+    urlOverride: urlOverride?.trim() || null,
+    tokenOverride: tokenOverride?.trim() || null,
+  });
+}
+
+/** Sinkronkan 1 profil terhubung ke NCM secara headless dengan Fail-Fast. */
+export function ncmSyncProfile(
+  profileId: string,
+  kinds: string[],
+  strictOverride: boolean | null,
+  onProgress: (ev: SyncProgressEvent) => void,
+): Promise<NcmSyncResult> {
+  const progress = new Channel<SyncProgressEvent>();
+  progress.onmessage = onProgress;
+  return invoke<NcmSyncResult>("ncm_sync_profile", {
+    profileId,
+    kinds,
+    strictOverride,
+    progress,
+  });
+}
+
+/** Sinkronkan seluruh profil terhubung dalam satu folder grup secara berurutan. */
+export function ncmSyncGroup(
+  groupPath: string,
+  kinds: string[],
+  strictOverride: boolean | null,
+  onProgress: (ev: SyncProgressEvent) => void,
+): Promise<NcmSyncResult[]> {
+  const progress = new Channel<SyncProgressEvent>();
+  progress.onmessage = onProgress;
+  return invoke<NcmSyncResult[]>("ncm_sync_group", {
+    groupPath,
+    kinds,
+    strictOverride,
+    progress,
+  });
+}
+
+/** Batalkan proses NCM Sync yang sedang berjalan. */
+export function ncmSyncCancel(): Promise<boolean> {
+  return invoke<boolean>("ncm_sync_cancel");
+}
+
+// --- App Settings (SQLite app_settings) ---
+
+/** Baca seluruh setting non-rahasia dari SQLite backend. */
+export function appSettingGetAll(): Promise<Record<string, string>> {
+  return invoke<Record<string, string>>("app_setting_get_all");
+}
+
+/** Simpan satu pasangan key-value ke tabel SQLite `app_settings`. */
+export function appSettingSet(key: string, value: string): Promise<void> {
+  return invoke("app_setting_set", { key, value });
+}
+
+/** Simpan banyak pasangan key-value sekaligus dalam satu transaksi SQLite. */
+export function appSettingSetBatch(entries: Record<string, string>): Promise<void> {
+  return invoke("app_setting_set_batch", { entries });
+}
+
 

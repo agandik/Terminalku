@@ -10,30 +10,9 @@ import { SearchAddon } from "@xterm/addon-search";
 import { listen } from "@tauri-apps/api/event";
 import "@xterm/xterm/css/xterm.css";
 
-import { sessionWrite, sessionResize, sessionClose } from "../lib/ipc";
+import { sessionWrite, sessionResize, sessionClose, sessionRedetectVendor } from "../lib/ipc";
 import type { SessionId, DeviceVendor } from "../lib/types";
-import { detectVendorFromOutput } from "../lib/deviceDetection";
-
-const textDecoder = new TextDecoder("utf-8", { fatal: false });
-
-/** Function to highlight network CLI output (IP addresses, interfaces, subnet masks, keywords) */
-export function highlightNetworkCli(text: string): string {
-  let processed = text;
-
-  // 1. Highlight Subnet Masks (e.g. 255.255.255.192, 255.255.254.0) -> Soft Violet (#bb9af7)
-  processed = processed.replace(/\b(255\.(?:[0-9]{1,3}\.){2}[0-9]{1,3})\b/g, "\x1b[38;2;187;154;247m$1\x1b[0m");
-
-  // 2. Highlight IPv4 Addresses (e.g. 122.102.52.1, 43.252.146.231, 10.18.10.1) -> Termius Vibrant Pink (#ff527b)
-  processed = processed.replace(/\b((?!(?:255\.))[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})\b/g, "\x1b[38;2;255;82;123;1m$1\x1b[0m");
-
-  // 3. Highlight Interfaces (e.g. interface Vlan521, TenGigabitEthernet5/3) -> Termius Emerald Green (#00e676)
-  processed = processed.replace(/\b((?:interface\s+)?(?:TenGigabitEthernet|GigabitEthernet|FastEthernet|Ethernet|Vlan|Loopback|Serial|Port-channel|eth|wlan|ge|xe|et)[0-9\/.:]*)\b/gi, "\x1b[38;2;0;230;118;1m$1\x1b[0m");
-
-  // 4. Highlight Keywords (description, switchport, standby, shutdown) -> Soft Cyan (#7dcfff)
-  processed = processed.replace(/\b(description|switchport|standby|shutdown|no\s+shutdown|ip\s+address|no\s+ip\s+address|ip\s+access-group|storm-control|no\s+proxy-arp|no\s+cdp\s+enable)\b/gi, "\x1b[38;2;125;207;255m$1\x1b[0m");
-
-  return processed;
-}
+import { isAppShortcutEvent } from "../lib/shortcuts";
 
 const themes: Record<string, any> = {
   termius: {
@@ -223,8 +202,8 @@ export interface TerminalHandle {
 }
 
 export interface TerminalProps {
-  /** Mulai sesi; terima callback output byte, kembalikan session_id. */
-  open: (onOutput: (bytes: Uint8Array) => void) => Promise<SessionId>;
+  /** Mulai sesi; terima callback output byte (+ opsional hasil deteksi vendor dari Rust), kembalikan session_id. */
+  open: (onOutput: (bytes: Uint8Array, detectedVendor?: DeviceVendor) => void) => Promise<SessionId>;
   /** Dipanggil saat status berubah (untuk ditampilkan di UI). */
   onStatus?: (status: "connecting" | "connected" | "error", detail?: string) => void;
   /** Callback saat pengguna selesai mengetik command (menekan Enter). */
@@ -236,12 +215,14 @@ export interface TerminalProps {
   fontSize?: number;
   fontFamily?: string;
   scrollback?: number;
+  autoReconnect?: boolean;
+  appLockEnabled?: boolean;
 }
 
 const encoder = new TextEncoder();
 
 export const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Terminal(
-  { open, onStatus, onCommand, onVendorDetected, themeName = "termius", fontSize = 14, fontFamily = "monospace", scrollback = 5000 },
+  { open, onStatus, onCommand, onVendorDetected, themeName = "termius", fontSize = 14, fontFamily = "monospace", scrollback = 5000, autoReconnect = false, appLockEnabled = false },
   ref
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -249,9 +230,11 @@ export const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Termi
   const fitRef = useRef<FitAddon | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
   const lineBufferRef = useRef<string>("");
-  const detectedRef = useRef<boolean>(false);
-  const accumulatedTextRef = useRef<string>("");
   const sessionIdRef = useRef<SessionId | null>(null);
+  const autoReconnectRef = useRef<boolean>(autoReconnect);
+  autoReconnectRef.current = autoReconnect;
+  const appLockEnabledRef = useRef<boolean>(appLockEnabled);
+  appLockEnabledRef.current = appLockEnabled;
 
   useImperativeHandle(ref, () => ({
     findNext: (query: string) => {
@@ -280,8 +263,9 @@ export const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Termi
       }
     },
     redetectVendor: () => {
-      detectedRef.current = false;
-      accumulatedTextRef.current = "";
+      if (sessionIdRef.current !== null) {
+        void sessionRedetectVendor(sessionIdRef.current);
+      }
     },
   }));
 
@@ -304,30 +288,13 @@ export const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Termi
   useEffect(() => {
     if (!containerRef.current) return;
 
-    // Memuat preferensi awal
-    const saved = localStorage.getItem("remote_app_settings");
-    let settings = {
-      theme: themeName,
-      fontSize: fontSize,
-      fontFamily: fontFamily,
-      scrollback: scrollback,
-      autoReconnect: false,
-    };
-    if (saved) {
-      try {
-        settings = { ...settings, ...JSON.parse(saved) };
-      } catch (err) {
-        console.error("Gagal memuat pengaturan terminal:", err);
-      }
-    }
-
     const term = new XTerm({
-      fontFamily: settings.fontFamily,
-      fontSize: settings.fontSize,
-      scrollback: settings.scrollback,
+      fontFamily,
+      fontSize,
+      scrollback,
       cursorBlink: true,
       convertEol: false,
-      theme: themes[settings.theme] || themes.termius,
+      theme: themes[themeName] || themes.termius,
     });
     termRef.current = term;
 
@@ -343,6 +310,34 @@ export const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Termi
     term.open(containerRef.current);
     fit.fit();
 
+    term.attachCustomKeyEventHandler((e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      // Ctrl+Shift+C -> Salin teks terseleksi (jangan kirim ^C ke CLI remote)
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && key === "c") {
+        if (e.type === "keydown" && term.hasSelection()) {
+          void navigator.clipboard.writeText(term.getSelection()).catch(() => {});
+        }
+        return false;
+      }
+      // Ctrl+Shift+V -> Tempel dari clipboard ke terminal
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && key === "v") {
+        if (e.type === "keydown") {
+          navigator.clipboard
+            .readText()
+            .then((text) => {
+              if (text) term.paste(text);
+            })
+            .catch(() => {});
+        }
+        return false;
+      }
+      // Shortcut level aplikasi diteruskan ke window tanpa mengirim byte ke sesi
+      if (isAppShortcutEvent(e, Boolean(appLockEnabledRef.current))) {
+        return false;
+      }
+      return true;
+    });
+
     let sessionId: SessionId | null = null;
     let disposed = false;
     let reconnectTimeout: any = null;
@@ -350,21 +345,11 @@ export const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Termi
     const connect = async () => {
       onStatus?.("connecting");
       try {
-        const id = await open((bytes) => {
-          const rawText = textDecoder.decode(bytes);
-          const highlighted = highlightNetworkCli(rawText);
-          term.write(highlighted);
-
-          // Pasif Auto-detection Perangkat dari Akumulasi Output (Maks 4KB)
-          if (!detectedRef.current && onVendorDetected) {
-            if (accumulatedTextRef.current.length < 4096) {
-              accumulatedTextRef.current += rawText;
-            }
-            const detected = detectVendorFromOutput(accumulatedTextRef.current);
-            if (detected) {
-              detectedRef.current = true;
-              onVendorDetected(detected);
-            }
+        const id = await open((bytes, detectedVendor) => {
+          // Pewarnaan CLI & deteksi pasif vendor/OS diproses streaming di backend Rust.
+          term.write(bytes);
+          if (detectedVendor && onVendorDetected) {
+            onVendorDetected(detectedVendor);
           }
         });
         if (disposed) {
@@ -420,7 +405,7 @@ export const Terminal = forwardRef<TerminalHandle, TerminalProps>(function Termi
         term.write("\r\n\x1b[33m[koneksi terputus]\x1b[0m\r\n");
         onStatus?.("error", "Koneksi terputus");
 
-        if (settings.autoReconnect) {
+        if (autoReconnectRef.current) {
           term.write("\x1b[33mMenyambung kembali dalam 5 detik...\x1b[0m\r\n");
           reconnectTimeout = setTimeout(() => {
             if (!disposed) {

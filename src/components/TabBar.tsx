@@ -3,7 +3,7 @@
 // Compare Mode Popover Picker (Option A), drag-to-split, tombol "+" untuk sesi baru.
 
 import { useRef, useState, useEffect } from "react";
-import { Plus, X, Settings, Columns, Rows, Unlink, Search, Zap, Code2 } from "lucide-react";
+import { Plus, X, Settings, Columns, Rows, Unlink, Search, Zap, Code2, Keyboard } from "lucide-react";
 import type { Protocol, Tab } from "../lib/types";
 import { useTranslation } from "../lib/i18n";
 
@@ -36,6 +36,7 @@ export function TabBar({
   commandsActive,
   onToggleSnippets,
   snippetsActive,
+  onShortcuts,
 }: {
   tabs: Tab[];
   activeKey: number | null;
@@ -59,6 +60,7 @@ export function TabBar({
   commandsActive?: boolean;
   onToggleSnippets?: () => void;
   snippetsActive?: boolean;
+  onShortcuts?: () => void;
   /** Keys tab yang sedang merekam log (badge REC) */
   loggingTabKeys?: Set<number>;
 }) {
@@ -70,6 +72,19 @@ export function TabBar({
   const { t } = useTranslation();
   const [showSplitPopover, setShowSplitPopover] = useState(false);
   const [splitLayoutMode, setSplitLayoutMode] = useState<"vertical" | "horizontal">("vertical");
+
+  useEffect(() => {
+    if (!showSplitPopover) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowSplitPopover(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [showSplitPopover]);
 
   // ── Drag-to-Reorder State ──────────────────────────────────────────────────
   const [dragReorderKey, setDragReorderKey] = useState<number | null>(null);
@@ -226,7 +241,7 @@ export function TabBar({
         <button
           className={`tab-new ${showNew ? "active" : ""}`}
           onClick={onNew}
-          title="Sesi baru"
+          title="Sesi baru (Ctrl+Shift+T)"
         >
           <Plus size={16} />
         </button>
@@ -247,7 +262,7 @@ export function TabBar({
           <button
             className={`icon-btn ${commandsActive ? "active-split-btn" : ""}`}
             onClick={onToggleCommands}
-            title={commandsActive ? t.hideCommandRecTooltip : t.commandRecTooltip}
+            title={`${commandsActive ? t.hideCommandRecTooltip : t.commandRecTooltip} (Ctrl+Shift+R)`}
           >
             <Zap size={16} />
           </button>
@@ -256,7 +271,7 @@ export function TabBar({
           <button
             className={`icon-btn ${snippetsActive ? "active-split-btn" : ""}`}
             onClick={onToggleSnippets}
-            title={snippetsActive ? t.hideSnippetLibTooltip : t.snippetLibTooltip}
+            title={`${snippetsActive ? t.hideSnippetLibTooltip : t.snippetLibTooltip} (Ctrl+Shift+M)`}
           >
             <Code2 size={16} />
           </button>
@@ -265,13 +280,18 @@ export function TabBar({
           <button
             className={`icon-btn ${isSplitActive || showSplitPopover ? "active-split-btn" : ""}`}
             onClick={() => setShowSplitPopover((v) => !v)}
-            title={t.compareModeTooltip}
+            title={`${t.compareModeTooltip} (Ctrl+\\)`}
           >
             <Columns size={16} />
           </button>
         )}
+        {onShortcuts && (
+          <button className="icon-btn" onClick={onShortcuts} title={t.shortcutsTooltip}>
+            <Keyboard size={16} />
+          </button>
+        )}
         {onSettings && (
-          <button className="icon-btn" onClick={onSettings} title={t.settingsTitle}>
+          <button className="icon-btn" onClick={onSettings} title={`${t.settingsTitle} (Ctrl+,)`}>
             <Settings size={16} />
           </button>
         )}

@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { Search, Terminal, Code2, Settings, Download, Upload, Plus, Monitor } from "lucide-react";
+import { Search, Terminal, Code2, Settings, Download, Upload, Plus, Monitor, Keyboard, Columns, Lock, X } from "lucide-react";
 import type { Profile } from "../lib/types";
 import { listProfiles, listSnippets, exportProfilesToFile, importProfilesFromFile } from "../lib/ipc";
 import { useTranslation } from "../lib/i18n";
@@ -17,6 +17,11 @@ interface CommandPaletteProps {
   onToggleSearch: () => void;
   onToggleSidebar: () => void;
   onRefreshProfiles: () => void;
+  onAddProfile?: () => void;
+  onOpenShortcuts?: () => void;
+  onCloseActiveTab?: () => void;
+  onToggleSplit?: () => void;
+  onLockApp?: () => void;
 }
 
 interface PaletteItem {
@@ -41,12 +46,18 @@ export function CommandPalette({
   onToggleSearch,
   onToggleSidebar,
   onRefreshProfiles,
+  onAddProfile,
+  onOpenShortcuts,
+  onCloseActiveTab,
+  onToggleSplit,
+  onLockApp,
 }: CommandPaletteProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<PaletteItem[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -66,7 +77,7 @@ export function CommandPalette({
             id: "act-new-session",
             category: "Aksi Aplikasi",
             title: "Sesi Baru",
-            subtitle: "Buka dialog koneksi manual (SSH, Telnet, Serial, FTP)",
+            subtitle: "Buka dialog koneksi manual (Ctrl+Shift+T)",
             icon: <Plus size={16} />,
             action: () => {
               onClose();
@@ -77,18 +88,33 @@ export function CommandPalette({
             id: "act-local-term",
             category: "Aksi Aplikasi",
             title: "Terminal Lokal (PTY)",
-            subtitle: "Buka terminal shell OS bawaan di tab baru",
+            subtitle: "Buka terminal shell OS bawaan di tab baru (Ctrl+Shift+L)",
             icon: <Terminal size={16} />,
             action: () => {
               onClose();
               onOpenLocalTerminal();
             },
           },
+          ...(onAddProfile
+            ? [
+                {
+                  id: "act-add-profile",
+                  category: "Aksi Aplikasi" as const,
+                  title: "Tambah Profil Akses Baru",
+                  subtitle: "Simpan koneksi SSH / Telnet / Serial / FTP baru (Ctrl+Shift+N)",
+                  icon: <Plus size={16} />,
+                  action: () => {
+                    onClose();
+                    onAddProfile();
+                  },
+                },
+              ]
+            : []),
           {
             id: "act-snippets",
             category: "Aksi Aplikasi",
             title: "Snippet / Macro Manager",
-            subtitle: "Buka panel library command tersimpan",
+            subtitle: "Buka panel library command tersimpan (Ctrl+Shift+M)",
             icon: <Code2 size={16} />,
             action: () => {
               onClose();
@@ -99,7 +125,7 @@ export function CommandPalette({
             id: "act-commands",
             category: "Aksi Aplikasi",
             title: "Rekomendasi Perintah Vendor",
-            subtitle: "Buka panel preset command vendor",
+            subtitle: "Buka panel preset command vendor (Ctrl+Shift+R)",
             icon: <Terminal size={16} />,
             action: () => {
               onClose();
@@ -110,7 +136,7 @@ export function CommandPalette({
             id: "act-search",
             category: "Aksi Aplikasi",
             title: "Cari Teks di Terminal",
-            subtitle: "Buka panel pencarian teks output (🔍)",
+            subtitle: "Buka panel pencarian teks output (Ctrl+F)",
             icon: <Search size={16} />,
             action: () => {
               onClose();
@@ -121,24 +147,84 @@ export function CommandPalette({
             id: "act-sidebar",
             category: "Aksi Aplikasi",
             title: "Toggle Sidebar",
-            subtitle: "Sembunyikan atau tampilkan sidebar kiri",
+            subtitle: "Sembunyikan atau tampilkan sidebar kiri (Ctrl+B)",
             icon: <Monitor size={16} />,
             action: () => {
               onClose();
               onToggleSidebar();
             },
           },
+          ...(onToggleSplit
+            ? [
+                {
+                  id: "act-split",
+                  category: "Aksi Aplikasi" as const,
+                  title: "Toggle Split Compare View",
+                  subtitle: "Bandingkan 2 tab berdampingan (Ctrl+\\)",
+                  icon: <Columns size={16} />,
+                  action: () => {
+                    onClose();
+                    onToggleSplit();
+                  },
+                },
+              ]
+            : []),
+          ...(onCloseActiveTab
+            ? [
+                {
+                  id: "act-close-tab",
+                  category: "Aksi Aplikasi" as const,
+                  title: "Tutup Tab Aktif",
+                  subtitle: "Tutup tab terminal yang sedang dibuka (Ctrl+Shift+W)",
+                  icon: <X size={16} />,
+                  action: () => {
+                    onClose();
+                    onCloseActiveTab();
+                  },
+                },
+              ]
+            : []),
           {
             id: "act-settings",
             category: "Aksi Aplikasi",
-            title: "Pengaturan Aplikasi",
-            subtitle: "Pengaturan tema, font, dan default logging",
+            title: "Pengaturan Aplikasi (Config)",
+            subtitle: "Pengaturan tema, font, NCM sync, dan App Lock (Ctrl+,)",
             icon: <Settings size={16} />,
             action: () => {
               onClose();
               onOpenSettings();
             },
           },
+          ...(onOpenShortcuts
+            ? [
+                {
+                  id: "act-shortcuts",
+                  category: "Aksi Aplikasi" as const,
+                  title: "Daftar Pintasan Keyboard",
+                  subtitle: "Lihat semua shortcut keyboard aplikasi (Ctrl+/ atau F1)",
+                  icon: <Keyboard size={16} />,
+                  action: () => {
+                    onClose();
+                    onOpenShortcuts();
+                  },
+                },
+              ]
+            : []),
+          ...(onLockApp
+            ? [
+                {
+                  id: "act-lock",
+                  category: "Aksi Aplikasi" as const,
+                  title: "Kunci Aplikasi",
+                  subtitle: "Tampilkan layar kunci password aplikasi (Ctrl+L)",
+                  icon: <Lock size={16} />,
+                  action: () => {
+                    onClose();
+                    onLockApp();
+                  },
+                },
+              ]
+            : []),
           {
             id: "act-export",
             category: "Aksi Aplikasi",
@@ -218,8 +304,6 @@ export function CommandPalette({
     );
   }, [isOpen]);
 
-  if (!isOpen) return null;
-
   const filtered = items.filter((item) => {
     const q = query.toLowerCase();
     return (
@@ -229,26 +313,53 @@ export function CommandPalette({
     );
   });
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
-      onClose();
-    } else if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setSelectedIndex((prev) => (filtered.length ? (prev + 1) % filtered.length : 0));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setSelectedIndex((prev) => (filtered.length ? (prev - 1 + filtered.length) % filtered.length : 0));
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      if (filtered[selectedIndex]) {
-        filtered[selectedIndex].action();
+  const filteredRef = useRef(filtered);
+  filteredRef.current = filtered;
+  const selectedIdxRef = useRef(selectedIndex);
+  selectedIdxRef.current = selectedIndex;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onCloseRef.current();
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        e.stopPropagation();
+        const len = filteredRef.current.length;
+        setSelectedIndex((prev) => (len ? (prev + 1) % len : 0));
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        const len = filteredRef.current.length;
+        setSelectedIndex((prev) => (len ? (prev - 1 + len) % len : 0));
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        e.stopPropagation();
+        const item = filteredRef.current[selectedIdxRef.current];
+        if (item) item.action();
       }
-    }
-  };
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    resultsRef.current
+      ?.querySelector(".cmd-palette-item.selected")
+      ?.scrollIntoView({ block: "nearest" });
+  }, [selectedIndex, isOpen]);
+
+  if (!isOpen) return null;
 
   return (
     <div className="cmd-palette-overlay" onClick={onClose}>
-      <div className="cmd-palette" onClick={(e) => e.stopPropagation()} onKeyDown={handleKeyDown}>
+      <div className="cmd-palette" onClick={(e) => e.stopPropagation()}>
         <div className="cmd-palette-input-wrap">
           <Search size={18} className="cmd-palette-search-icon" />
           <input
@@ -262,10 +373,10 @@ export function CommandPalette({
               setSelectedIndex(0);
             }}
           />
-          <span className="cmd-palette-badge">Ctrl+K</span>
+          <span className="cmd-palette-badge">Esc · Ctrl+K</span>
         </div>
 
-        <div className="cmd-palette-results">
+        <div ref={resultsRef} className="cmd-palette-results">
           {filtered.length === 0 ? (
             <div className="cmd-palette-empty">Tidak ada hasil untuk "{query}"</div>
           ) : (

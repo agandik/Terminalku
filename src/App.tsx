@@ -10,9 +10,12 @@ import { UpdateDialog, checkForAppUpdates } from "./components/UpdateDialog";
 import type { Update } from "@tauri-apps/plugin-updater";
 import { WelcomeScreen } from "./components/WelcomeScreen";
 import { TitleBar } from "./components/TitleBar";
+import { AppLockScreen } from "./components/AppLockScreen";
 import { SearchPanel } from "./components/SearchPanel";
 import SnippetPanel from "./components/SnippetPanel";
 import { CommandPalette } from "./components/CommandPalette";
+import { NcmSyncModal, type NcmSyncTarget } from "./components/NcmSyncModal";
+import { KeyboardShortcutsModal } from "./components/KeyboardShortcutsModal";
 import {
   CommandPanel,
   type CommandEntry,
@@ -20,7 +23,15 @@ import {
   saveCommandHistory,
   recordCommand,
 } from "./components/CommandPanel";
-import { openSessionFromProfile, createProfile, updateProfile, openLocalTerminal } from "./lib/ipc";
+import {
+  openSessionFromProfile,
+  createProfile,
+  updateProfile,
+  openLocalTerminal,
+  getAppLockStatus,
+  sessionSetCliHighlight,
+} from "./lib/ipc";
+import { loadAllSqliteSettings, persistSetting, SETTING_KEYS } from "./lib/settingsStore";
 import type { Tab, Profile, Protocol, DeviceVendor } from "./lib/types";
 import { getCurrentWindow, PhysicalSize, PhysicalPosition } from "@tauri-apps/api/window";
 import { Columns, Rows, X } from "lucide-react";
@@ -73,12 +84,15 @@ function App() {
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [activeKey, setActiveKey] = useState<number | null>(null);
 
-  // Persistence: Restore Window Size, Position & Maximized State on Launch
+  // Persistence: Restore Window Size, Position & Maximized State on Launch (SQLite + cache localStorage)
   useEffect(() => {
     const restoreWindowState = async () => {
       try {
         const appWindow = getCurrentWindow();
-        const savedState = localStorage.getItem("remote_app_window_geometry");
+        const allSettings = await loadAllSqliteSettings();
+        const savedState =
+          allSettings[SETTING_KEYS.WINDOW_GEOMETRY.sqlite] ??
+          localStorage.getItem(SETTING_KEYS.WINDOW_GEOMETRY.local);
         if (savedState) {
           const { isMaximized, width, height, x, y } = JSON.parse(savedState);
           if (isMaximized) {
@@ -109,15 +123,16 @@ function App() {
         const size = await appWindow.outerSize();
         const pos = await appWindow.outerPosition();
 
-        localStorage.setItem(
-          "remote_app_window_geometry",
+        persistSetting(
+          SETTING_KEYS.WINDOW_GEOMETRY.sqlite,
+          SETTING_KEYS.WINDOW_GEOMETRY.local,
           JSON.stringify({
             isMaximized,
             width: size.width,
             height: size.height,
             x: pos.x,
             y: pos.y,
-          })
+          }),
         );
       } catch (err) {
         console.error("Gagal menyimpan posisi window:", err);
@@ -175,9 +190,25 @@ function App() {
   const [activeEditProfile, setActiveEditProfile] = useState<Profile | undefined>(undefined);
   const [sidebarRefresh, setSidebarRefresh] = useState(0);
 
-  // States untuk manajemen pengaturan (preferences)
+  // States untuk manajemen pengaturan (preferences) & App Lock (D-35)
   const [showSettings, setShowSettings] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [sidebarSearchFocusTrigger, setSidebarSearchFocusTrigger] = useState(0);
   const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
+  const [appLockEnabled, setAppLockEnabled] = useState(false);
+  const [isAppLocked, setIsAppLocked] = useState(false);
+  const [checkingAppLock, setCheckingAppLock] = useState(true);
+  const [ncmSyncTarget, setNcmSyncTarget] = useState<NcmSyncTarget | null>(null);
+
+  useEffect(() => {
+    getAppLockStatus()
+      .then((enabled) => {
+        setAppLockEnabled(enabled);
+        setIsAppLocked(enabled);
+      })
+      .catch(console.error)
+      .finally(() => setCheckingAppLock(false));
+  }, []);
 
   // Background check update otomatis saat aplikasi dibuka
   useEffect(() => {
@@ -203,23 +234,286 @@ function App() {
       scrollback: 5000,
       autoReconnect: false,
       enableLogging: false,
+      cliHighlight: true,
     };
   });
 
-  // Shortcut keyboard: Ctrl+B (toggle sidebar left), Ctrl+F (open search panel)
+  useEffect(() => {
+    void loadAllSqliteSettings().then((all) => {
+      const rawUi = all[SETTING_KEYS.UI_SETTINGS.sqlite];
+      if (rawUi) {
+        try {
+          const parsed = JSON.parse(rawUi);
+          setSettings((prev) => ({ ...prev, ...parsed }));
+        } catch {}
+      }
+      const rawHistory = all[SETTING_KEYS.COMMAND_HISTORY.sqlite];
+      if (rawHistory) {
+        try {
+          const parsedHist = JSON.parse(rawHistory);
+          if (Array.isArray(parsedHist)) {
+            setCommandHistory(parsedHist);
+          }
+        } catch {}
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    void sessionSetCliHighlight(settings.cliHighlight !== false).catch(console.error);
+  }, [settings.cliHighlight]);
+
+  const focusActiveTerminal = () => {
+    requestAnimationFrame(() => {
+      if (activeKey !== null) {
+        terminalRefs.current[activeKey]?.focus();
+      }
+    });
+  };
+
+  const updateFontSize = (nextSize: number) => {
+    const clamped = Math.max(10, Math.min(32, nextSize));
+    setSettings((prev) => {
+      const next = { ...prev, fontSize: clamped };
+      persistSetting(
+        SETTING_KEYS.UI_SETTINGS.sqlite,
+        SETTING_KEYS.UI_SETTINGS.local,
+        JSON.stringify(next),
+      );
+      return next;
+    });
+  };
+
+  // Kembalikan fokus ke terminal aktif saat modal/panel kanan ditutup atau ganti tab
+  useEffect(() => {
+    const hasModal =
+      showSettings ||
+      showProfileForm ||
+      showCmdPalette ||
+      showShortcuts ||
+      Boolean(ncmSyncTarget) ||
+      Boolean(availableUpdate);
+    if (!isAppLocked && !hasModal && !showNew && activeRightPanel === "none" && activeKey !== null) {
+      requestAnimationFrame(() => {
+        terminalRefs.current[activeKey]?.focus();
+      });
+    }
+  }, [
+    isAppLocked,
+    showSettings,
+    showProfileForm,
+    showNew,
+    showCmdPalette,
+    showShortcuts,
+    ncmSyncTarget,
+    availableUpdate,
+    activeRightPanel,
+    activeKey,
+  ]);
+
+  const shortcutCtxRef = useRef({
+    isAppLocked: false,
+    appLockEnabled: false,
+    hasBlockingModal: false,
+    showNew: false,
+    tabs: [] as Tab[],
+    activeKey: null as number | null,
+    splitOwnerKey: null as number | null,
+    splitKey: null as number | null,
+    fontSize: 14,
+    closeTab: (_k: number) => {},
+    toggleSplit: () => {},
+    handleOpenLocalTerminal: () => {},
+    handleAddProfileClick: () => {},
+    updateFontSize: (_n: number) => {},
+    focusActiveTerminal: () => {},
+  });
+
+  // Shortcut keyboard global aplikasi (Ctrl+K, Ctrl+,, Ctrl+Shift+T/L/N/W/P/M/R/O, Ctrl+\, Ctrl+Tab, Ctrl+1..9, Zoom, F1/Ctrl+/, F11)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+      const ctx = shortcutCtxRef.current;
+      if (ctx.isAppLocked) return;
+
+      const mod = e.ctrlKey || e.metaKey;
+
+      // F11 -> Toggle Fullscreen
+      if (e.key === "F11" && !mod && !e.altKey && !e.shiftKey) {
         e.preventDefault();
-        setSidebarCollapsed((prev) => !prev);
+        const win = getCurrentWindow();
+        win
+          .isFullscreen()
+          .then((fs) => win.setFullscreen(!fs))
+          .catch(console.error);
+        return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+
+      if (ctx.hasBlockingModal) return;
+
+      // F1 atau Ctrl+/ -> Buka modal Pintasan Keyboard
+      if (
+        (e.key === "F1" && !mod && !e.altKey && !e.shiftKey) ||
+        (mod && !e.shiftKey && !e.altKey && (e.key === "/" || e.code === "Slash"))
+      ) {
         e.preventDefault();
-        setActiveRightPanel((cur) => (cur === "search" ? "none" : "search"));
+        setShowShortcuts(true);
+        return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setShowCmdPalette((prev) => !prev);
+
+      if (!mod || e.altKey) return;
+
+      const key = e.key.toLowerCase();
+
+      if (!e.shiftKey) {
+        if (e.key === "," || e.code === "Comma") {
+          e.preventDefault();
+          setShowSettings(true);
+          return;
+        }
+        if (key === "k") {
+          e.preventDefault();
+          setShowCmdPalette((prev) => !prev);
+          return;
+        }
+        if (key === "b") {
+          e.preventDefault();
+          setSidebarCollapsed((prev) => !prev);
+          return;
+        }
+        if (key === "f") {
+          e.preventDefault();
+          setActiveRightPanel((cur) => (cur === "search" ? "none" : "search"));
+          return;
+        }
+        if (key === "l" && ctx.appLockEnabled) {
+          e.preventDefault();
+          setIsAppLocked(true);
+          return;
+        }
+        if (e.key === "\\" || e.code === "Backslash") {
+          e.preventDefault();
+          ctx.toggleSplit();
+          return;
+        }
+        if (e.key === "Tab" || e.key === "PageDown") {
+          if (ctx.tabs.length > 0) {
+            e.preventDefault();
+            const curIdx = ctx.tabs.findIndex((t) => t.key === ctx.activeKey);
+            const nextIdx = curIdx >= 0 ? (curIdx + 1) % ctx.tabs.length : 0;
+            setActiveKey(ctx.tabs[nextIdx].key);
+            setShowNew(false);
+          }
+          return;
+        }
+        if (e.key === "PageUp") {
+          if (ctx.tabs.length > 0) {
+            e.preventDefault();
+            const curIdx = ctx.tabs.findIndex((t) => t.key === ctx.activeKey);
+            const prevIdx =
+              curIdx >= 0
+                ? (curIdx - 1 + ctx.tabs.length) % ctx.tabs.length
+                : ctx.tabs.length - 1;
+            setActiveKey(ctx.tabs[prevIdx].key);
+            setShowNew(false);
+          }
+          return;
+        }
+        if (e.key >= "1" && e.key <= "9") {
+          if (ctx.tabs.length > 0) {
+            e.preventDefault();
+            const targetIdx = e.key === "9" ? ctx.tabs.length - 1 : Number(e.key) - 1;
+            if (targetIdx < ctx.tabs.length) {
+              setActiveKey(ctx.tabs[targetIdx].key);
+              setShowNew(false);
+            }
+          }
+          return;
+        }
+        if (e.key === "=" || e.key === "+" || e.code === "Equal" || e.code === "NumpadAdd") {
+          e.preventDefault();
+          ctx.updateFontSize(ctx.fontSize + 1);
+          return;
+        }
+        if (e.key === "-" || e.code === "Minus" || e.code === "NumpadSubtract") {
+          e.preventDefault();
+          ctx.updateFontSize(ctx.fontSize - 1);
+          return;
+        }
+        if (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0") {
+          e.preventDefault();
+          ctx.updateFontSize(14);
+          return;
+        }
+      } else {
+        if (key === "t") {
+          e.preventDefault();
+          setNewSessionProto("ssh");
+          setShowNew(true);
+          return;
+        }
+        if (key === "l") {
+          e.preventDefault();
+          ctx.handleOpenLocalTerminal();
+          return;
+        }
+        if (key === "n") {
+          e.preventDefault();
+          ctx.handleAddProfileClick();
+          return;
+        }
+        if (key === "w") {
+          if (ctx.activeKey !== null) {
+            e.preventDefault();
+            ctx.closeTab(ctx.activeKey);
+          }
+          return;
+        }
+        if (key === "p") {
+          e.preventDefault();
+          setSidebarCollapsed(false);
+          setSidebarSearchFocusTrigger((n) => n + 1);
+          return;
+        }
+        if (key === "m") {
+          e.preventDefault();
+          setActiveRightPanel((cur) => (cur === "snippets" ? "none" : "snippets"));
+          return;
+        }
+        if (key === "r") {
+          e.preventDefault();
+          setActiveRightPanel((cur) => (cur === "commands" ? "none" : "commands"));
+          return;
+        }
+        if (key === "f") {
+          e.preventDefault();
+          setActiveRightPanel((cur) => (cur === "search" ? "none" : "search"));
+          return;
+        }
+        if (key === "o") {
+          if (ctx.splitOwnerKey !== null && ctx.splitKey !== null) {
+            e.preventDefault();
+            setSplitMode((m) => (m === "vertical" ? "horizontal" : "vertical"));
+          }
+          return;
+        }
+        if (e.key === "Tab") {
+          if (ctx.tabs.length > 0) {
+            e.preventDefault();
+            const curIdx = ctx.tabs.findIndex((t) => t.key === ctx.activeKey);
+            const prevIdx =
+              curIdx >= 0
+                ? (curIdx - 1 + ctx.tabs.length) % ctx.tabs.length
+                : ctx.tabs.length - 1;
+            setActiveKey(ctx.tabs[prevIdx].key);
+            setShowNew(false);
+          }
+          return;
+        }
+        if (e.key === "+" || e.code === "Equal") {
+          e.preventDefault();
+          ctx.updateFontSize(ctx.fontSize + 1);
+          return;
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -301,11 +595,15 @@ function App() {
     setShowProfileForm(true);
   };
 
-  const handleSaveProfile = async (p: Partial<Profile>, password?: string) => {
+  const handleSaveProfile = async (
+    p: Partial<Profile>,
+    password?: string,
+    enablePassword?: string,
+  ) => {
     if (activeEditProfile) {
-      await updateProfile({ ...activeEditProfile, ...p } as Profile, password);
+      await updateProfile({ ...activeEditProfile, ...p } as Profile, password, enablePassword);
     } else {
-      await createProfile(p as any, password);
+      await createProfile(p as any, password, enablePassword);
     }
     setShowProfileForm(false);
     setActiveEditProfile(undefined);
@@ -376,6 +674,30 @@ function App() {
     }
   };
 
+  shortcutCtxRef.current = {
+    isAppLocked,
+    appLockEnabled,
+    hasBlockingModal:
+      showSettings ||
+      showProfileForm ||
+      showCmdPalette ||
+      showShortcuts ||
+      Boolean(ncmSyncTarget) ||
+      Boolean(availableUpdate),
+    showNew,
+    tabs,
+    activeKey,
+    splitOwnerKey,
+    splitKey,
+    fontSize: settings.fontSize,
+    closeTab,
+    toggleSplit,
+    handleOpenLocalTerminal,
+    handleAddProfileClick,
+    updateFontSize,
+    focusActiveTerminal,
+  };
+
   const active = tabs.find((t) => t.key === activeKey) ?? null;
   const activeStatus = activeKey !== null ? statuses[activeKey] : null;
 
@@ -413,26 +735,45 @@ function App() {
         fontSize={settings.fontSize}
         fontFamily={settings.fontFamily}
         scrollback={settings.scrollback}
+        autoReconnect={settings.autoReconnect}
+        appLockEnabled={appLockEnabled}
       />
     );
   };
+
+  if (checkingAppLock) {
+    return (
+      <div className="app">
+        <WindowResizeHandles />
+        <TitleBar />
+      </div>
+    );
+  }
 
   return (
     <div className="app">
       <WindowResizeHandles />
       <TitleBar
-        title={active?.title}
+        title={isAppLocked ? undefined : active?.title}
         sidebarCollapsed={sidebarCollapsed}
-        onToggleSidebar={() => setSidebarCollapsed((prev) => !prev)}
+        onToggleSidebar={isAppLocked ? undefined : () => setSidebarCollapsed((prev) => !prev)}
+        onLockApp={!isAppLocked && appLockEnabled ? () => setIsAppLocked(true) : undefined}
       />
+      {isAppLocked && <AppLockScreen onUnlock={() => setIsAppLocked(false)} />}
 
-      <div className="app-main-layout">
+      <div className="app-main-layout" style={{ display: isAppLocked ? "none" : "flex" }}>
         <Sidebar
           onConnectProfile={handleConnectProfile}
           onAddProfile={handleAddProfileClick}
           onEditProfile={handleEditProfileClick}
+          onSyncProfile={(p) => setNcmSyncTarget({ kind: "profile", profile: p })}
+          onSyncGroup={(groupName, groupProfiles) =>
+            setNcmSyncTarget({ kind: "group", groupName, profiles: groupProfiles })
+          }
           refreshTrigger={sidebarRefresh}
           collapsed={sidebarCollapsed}
+          focusSearchTrigger={sidebarSearchFocusTrigger}
+          onEscapeToTerminal={focusActiveTerminal}
         />
 
         <div className="app-content-area">
@@ -452,6 +793,7 @@ function App() {
               setShowNew(true);
             }}
             onSettings={() => setShowSettings(true)}
+            onShortcuts={() => setShowShortcuts(true)}
             onToggleSplit={toggleSplit}
             onUnsplit={() => {
               setSplitOwnerKey(null);
@@ -639,6 +981,7 @@ function App() {
             {showNew && (
               <NewSessionDialog
                 initialProtocol={newSessionProto}
+                enableLogging={settings.enableLogging}
                 onCreate={addTab}
                 onCancel={() => {
                   setShowNew(false);
@@ -705,6 +1048,7 @@ function App() {
         {activeRightPanel === "snippets" && (
           <SnippetPanel
             activeVendor={activeKey !== null ? (detectedVendors[activeKey] || undefined) : undefined}
+            onClose={() => setActiveRightPanel("none")}
             onSend={(cmd) => {
               if (activeKey) {
                 terminalRefs.current[activeKey]?.sendInput(cmd);
@@ -715,7 +1059,7 @@ function App() {
         )}
       </div>
 
-      {showProfileForm && (
+      {!isAppLocked && showProfileForm && (
         <ProfileForm
           profile={activeEditProfile}
           onSave={handleSaveProfile}
@@ -726,7 +1070,7 @@ function App() {
         />
       )}
 
-      {showSettings && (
+      {!isAppLocked && showSettings && (
         <SettingsDialog
           initialSettings={settings}
           onSave={(newSettings) => {
@@ -735,10 +1079,24 @@ function App() {
           }}
           onCancel={() => setShowSettings(false)}
           onShowUpdate={(u) => setAvailableUpdate(u)}
+          onAppLockChanged={(enabled) => setAppLockEnabled(enabled)}
+          onProfilesUpdated={() => setSidebarRefresh((r) => r + 1)}
         />
       )}
 
-      {availableUpdate && (
+      {!isAppLocked && ncmSyncTarget && (
+        <NcmSyncModal
+          target={ncmSyncTarget}
+          onClose={() => setNcmSyncTarget(null)}
+          onSyncCompleted={() => setSidebarRefresh((r) => r + 1)}
+        />
+      )}
+
+      {!isAppLocked && showShortcuts && (
+        <KeyboardShortcutsModal onClose={() => setShowShortcuts(false)} />
+      )}
+
+      {!isAppLocked && availableUpdate && (
         <UpdateDialog
           update={availableUpdate}
           onClose={() => setAvailableUpdate(null)}
@@ -746,7 +1104,7 @@ function App() {
       )}
 
       <CommandPalette
-        isOpen={showCmdPalette}
+        isOpen={!isAppLocked && showCmdPalette}
         onClose={() => setShowCmdPalette(false)}
         onConnectProfile={handleConnectProfile}
         onSendSnippet={(code) => {
@@ -763,6 +1121,11 @@ function App() {
         onToggleSearch={() => setActiveRightPanel((cur) => (cur === "search" ? "none" : "search"))}
         onToggleSidebar={() => setSidebarCollapsed((prev) => !prev)}
         onRefreshProfiles={() => setSidebarRefresh((r) => r + 1)}
+        onAddProfile={handleAddProfileClick}
+        onOpenShortcuts={() => setShowShortcuts(true)}
+        onCloseActiveTab={activeKey !== null ? () => closeTab(activeKey) : undefined}
+        onToggleSplit={tabs.length > 1 ? toggleSplit : undefined}
+        onLockApp={appLockEnabled ? () => setIsAppLocked(true) : undefined}
       />
     </div>
   );

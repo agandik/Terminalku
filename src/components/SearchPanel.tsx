@@ -19,15 +19,16 @@ export function SearchPanel({ onClose, onNext, onPrev, onClear }: SearchPanelPro
   }, []);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter") {
+    if (e.key === "Enter" || e.key === "F3") {
       e.preventDefault();
       if (e.shiftKey) {
         onPrev(query);
       } else {
         onNext(query);
       }
-    }
-    if (e.key === "Escape") {
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
       setQuery("");
       onClear();
       onClose();
@@ -44,7 +45,7 @@ export function SearchPanel({ onClose, onNext, onPrev, onClear }: SearchPanelPro
   };
 
   return (
-    <div className="right-panel search-panel">
+    <div className="right-panel search-panel" tabIndex={-1} onKeyDown={handleKeyDown}>
       {/* Header */}
       <div className="rp-header">
         <div className="rp-title">
@@ -68,7 +69,6 @@ export function SearchPanel({ onClose, onNext, onPrev, onClear }: SearchPanelPro
               placeholder="Ketik kata kunci..."
               value={query}
               onChange={(e) => handleChange(e.target.value)}
-              onKeyDown={handleKeyDown}
               spellCheck={false}
             />
             {query && (

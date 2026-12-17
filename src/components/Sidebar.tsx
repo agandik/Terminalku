@@ -1,10 +1,18 @@
-import { useState, useEffect } from "react";
-import { Plus, Search, Pencil, Trash2, Folder, FolderOpen, Download, Upload } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { Plus, Search, Pencil, Trash2, Folder, FolderOpen, Download, Upload, CloudUpload } from "lucide-react";
 import type { Profile, Protocol } from "../lib/types";
 import { listProfiles, deleteProfile, exportProfilesToFile, importProfilesFromFile } from "../lib/ipc";
 import { useTranslation } from "../lib/i18n";
 
 const badgeLabel: Record<Protocol, string> = { ssh: "SSH", telnet: "TEL", serial: "SER", ftp: "FTP", local: "LOC" };
+
+function isProfileNcmReady(p: Profile): boolean {
+  return Boolean(
+    p.ncm_sync_enabled &&
+      p.ncm_device_id &&
+      (p.protocol === "ssh" || p.protocol === "telnet"),
+  );
+}
 
 /** Baris sekunder di item profil: user@host, atau port serial untuk protokol serial. */
 function hostLabel(p: Profile): string {
@@ -16,21 +24,58 @@ interface SidebarProps {
   onConnectProfile: (profile: Profile) => void;
   onAddProfile: () => void;
   onEditProfile: (profile: Profile) => void;
+  onSyncProfile?: (profile: Profile) => void;
+  onSyncGroup?: (groupName: string, profiles: Profile[]) => void;
   refreshTrigger: number;
   collapsed?: boolean;
+  focusSearchTrigger?: number;
+  onEscapeToTerminal?: () => void;
 }
 
 export function Sidebar({
   onConnectProfile,
   onAddProfile,
   onEditProfile,
+  onSyncProfile,
+  onSyncGroup,
   refreshTrigger,
   collapsed = false,
+  focusSearchTrigger = 0,
+  onEscapeToTerminal,
 }: SidebarProps) {
   const { t } = useTranslation();
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [search, setSearch] = useState("");
+  const [highlightedIdx, setHighlightedIdx] = useState(-1);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; profile: Profile } | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!focusSearchTrigger) return;
+    requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    });
+  }, [focusSearchTrigger]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setContextMenu(null);
+      }
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [contextMenu]);
 
   useEffect(() => {
     listProfiles()
@@ -111,6 +156,53 @@ export function Sidebar({
     }
   });
 
+  // Daftar profil yang terlihat saat ini untuk navigasi keyboard ↑ / ↓ / Enter
+  const visibleProfiles: Profile[] = [];
+  Object.entries(groups).forEach(([groupName, groupProfiles]) => {
+    if (expandedGroups[groupName] !== false) {
+      visibleProfiles.push(...groupProfiles);
+    }
+  });
+  visibleProfiles.push(...ungrouped);
+
+  const activeHighlightedProfile =
+    highlightedIdx >= 0 && highlightedIdx < visibleProfiles.length
+      ? visibleProfiles[highlightedIdx]
+      : null;
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown") {
+      if (visibleProfiles.length === 0) return;
+      e.preventDefault();
+      setHighlightedIdx((prev) => (prev + 1) % visibleProfiles.length);
+    } else if (e.key === "ArrowUp") {
+      if (visibleProfiles.length === 0) return;
+      e.preventDefault();
+      setHighlightedIdx((prev) => (prev <= 0 ? visibleProfiles.length - 1 : prev - 1));
+    } else if (e.key === "Enter") {
+      if (visibleProfiles.length > 0) {
+        e.preventDefault();
+        const idx =
+          highlightedIdx >= 0 && highlightedIdx < visibleProfiles.length
+            ? highlightedIdx
+            : 0;
+        onConnectProfile(visibleProfiles[idx]);
+        setHighlightedIdx(-1);
+      }
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (search) {
+        setSearch("");
+        setHighlightedIdx(-1);
+      } else {
+        setHighlightedIdx(-1);
+        searchInputRef.current?.blur();
+        onEscapeToTerminal?.();
+      }
+    }
+  };
+
   return (
     <aside className={`sidebar ${collapsed ? "collapsed" : ""}`}>
       <div className="sidebar-header">
@@ -122,7 +214,7 @@ export function Sidebar({
           <button className="add-profile-btn" onClick={handleImport} title={t.importProfilesTooltip}>
             <Upload size={14} />
           </button>
-          <button className="add-profile-btn" onClick={onAddProfile} title={t.addProfileTooltip}>
+          <button className="add-profile-btn" onClick={onAddProfile} title={`${t.addProfileTooltip} (Ctrl+Shift+N)`}>
             <Plus size={16} />
           </button>
         </div>
@@ -131,10 +223,15 @@ export function Sidebar({
       <div className="sidebar-search">
         <Search size={14} />
         <input
+          ref={searchInputRef}
           type="text"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder={t.searchProfilePlaceholder}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setHighlightedIdx(e.target.value ? 0 : -1);
+          }}
+          onKeyDown={handleSearchKeyDown}
+          placeholder={`${t.searchProfilePlaceholder} (Ctrl+Shift+P)`}
         />
       </div>
 
@@ -142,6 +239,7 @@ export function Sidebar({
         {/* Render groups */}
         {Object.entries(groups).map(([groupName, groupProfiles]) => {
           const isExpanded = expandedGroups[groupName] !== false;
+          const ncmCount = groupProfiles.filter(isProfileNcmReady).length;
           return (
             <div key={groupName} className="profile-group">
               <div className="group-title" onClick={() => toggleGroup(groupName)}>
@@ -150,6 +248,20 @@ export function Sidebar({
                 </span>
                 <span className="group-name">{groupName}</span>
                 <span className="group-count">({groupProfiles.length})</span>
+                {ncmCount > 0 && onSyncGroup && (
+                  <button
+                    type="button"
+                    className="group-sync-btn"
+                    title={`${t.ncmSyncGroupBtn} "${groupName}" (${ncmCount} perangkat)`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSyncGroup(groupName, groupProfiles);
+                    }}
+                  >
+                    <CloudUpload size={12} />
+                    <span>{ncmCount}</span>
+                  </button>
+                )}
               </div>
 
               {isExpanded && (
@@ -158,9 +270,16 @@ export function Sidebar({
                     <ProfileItem
                       key={p.id}
                       profile={p}
+                      isHighlighted={activeHighlightedProfile?.id === p.id}
                       onConnect={onConnectProfile}
                       onEdit={onEditProfile}
+                      onSync={onSyncProfile}
                       onDelete={(e) => handleDelete(e, p.id)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setContextMenu({ x: e.clientX, y: e.clientY, profile: p });
+                      }}
                     />
                   ))}
                 </div>
@@ -180,9 +299,16 @@ export function Sidebar({
                 <ProfileItem
                   key={p.id}
                   profile={p}
+                  isHighlighted={activeHighlightedProfile?.id === p.id}
                   onConnect={onConnectProfile}
                   onEdit={onEditProfile}
+                  onSync={onSyncProfile}
                   onDelete={(e) => handleDelete(e, p.id)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setContextMenu({ x: e.clientX, y: e.clientY, profile: p });
+                  }}
                 />
               ))}
             </div>
@@ -193,23 +319,104 @@ export function Sidebar({
           <div className="sidebar-empty">Belum ada profil tersimpan. Klik + untuk membuat.</div>
         )}
       </div>
+
+      {contextMenu && (
+        <div
+          className="ncm-context-menu"
+          style={{ top: contextMenu.y, left: contextMenu.x }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {onSyncProfile && (
+            <button
+              type="button"
+              className="ncm-context-item"
+              disabled={!isProfileNcmReady(contextMenu.profile)}
+              onClick={() => {
+                const target = contextMenu.profile;
+                setContextMenu(null);
+                onSyncProfile(target);
+              }}
+            >
+              <CloudUpload size={13} />
+              <span>
+                {isProfileNcmReady(contextMenu.profile)
+                  ? t.ncmSyncBtn
+                  : "Sync ke NCM (Belum ditautkan)"}
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="ncm-context-item"
+            onClick={() => {
+              const target = contextMenu.profile;
+              setContextMenu(null);
+              onEditProfile(target);
+            }}
+          >
+            <Pencil size={13} />
+            <span>{t.edit} Profil</span>
+          </button>
+        </div>
+      )}
     </aside>
   );
 }
 
 function ProfileItem({
   profile,
+  isHighlighted = false,
   onConnect,
   onEdit,
+  onSync,
   onDelete,
+  onContextMenu,
 }: {
   profile: Profile;
+  isHighlighted?: boolean;
   onConnect: (p: Profile) => void;
   onEdit: (p: Profile) => void;
+  onSync?: (p: Profile) => void;
   onDelete: (e: React.MouseEvent) => void;
+  onContextMenu: (e: React.MouseEvent) => void;
 }) {
+  const itemRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (isHighlighted) {
+      itemRef.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [isHighlighted]);
+
+  const ncmReady = isProfileNcmReady(profile);
+  const ncmStatusClass =
+    profile.ncm_last_status === "ok"
+      ? "ok"
+      : profile.ncm_last_status?.startsWith("error")
+        ? "err"
+        : "ready";
+  const ncmTooltip = ncmReady
+    ? `NCM Sync aktif (${profile.ncm_device_id})${
+        profile.ncm_last_sync_at
+          ? ` · Terakhir: ${new Date(profile.ncm_last_sync_at).toLocaleString()} (${profile.ncm_last_status || "ok"})`
+          : ""
+      }`
+    : undefined;
+
   return (
-    <div className="profile-item" onClick={() => onConnect(profile)}>
+    <div
+      ref={itemRef}
+      tabIndex={0}
+      className={`profile-item${isHighlighted ? " kb-selected" : ""}`}
+      onClick={() => onConnect(profile)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onConnect(profile);
+        }
+      }}
+      onContextMenu={onContextMenu}
+    >
       <span className={`tab-badge badge-${profile.protocol}`}>
         {badgeLabel[profile.protocol]}
       </span>
@@ -221,7 +428,25 @@ function ProfileItem({
           {hostLabel(profile)}
         </span>
       </div>
+      {ncmReady && (
+        <span
+          className={`ncm-indicator ncm-indicator-${ncmStatusClass}`}
+          title={ncmTooltip}
+        />
+      )}
       <div className="profile-actions">
+        {ncmReady && onSync && (
+          <button
+            className="action-btn ncm-sync"
+            title="Sync ke NCM"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSync(profile);
+            }}
+          >
+            <CloudUpload size={13} />
+          </button>
+        )}
         <button
           className="action-btn edit"
           title="Edit"

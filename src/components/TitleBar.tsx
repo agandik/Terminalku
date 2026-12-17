@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Minus, Square, Copy, X, PanelLeft, PanelLeftClose, Sun, Moon } from "lucide-react";
+import { Minus, Square, Copy, X, PanelLeft, PanelLeftClose, Sun, Moon, Lock } from "lucide-react";
 import { useState, useEffect } from "react";
 import { useTheme } from "../lib/theme";
 import { useTranslation } from "../lib/i18n";
@@ -10,9 +10,10 @@ interface TitleBarProps {
   title?: string;
   sidebarCollapsed?: boolean;
   onToggleSidebar?: () => void;
+  onLockApp?: () => void;
 }
 
-export function TitleBar({ title, sidebarCollapsed, onToggleSidebar }: TitleBarProps) {
+export function TitleBar({ title, sidebarCollapsed, onToggleSidebar, onLockApp }: TitleBarProps) {
   const [isMaximized, setIsMaximized] = useState(false);
   const { resolved, toggle } = useTheme();
   const { t } = useTranslation();
@@ -103,6 +104,16 @@ export function TitleBar({ title, sidebarCollapsed, onToggleSidebar }: TitleBarP
       </div>
 
       <div className="titlebar-controls">
+        {onLockApp && (
+          <button
+            className="titlebar-btn titlebar-theme-btn"
+            onClick={onLockApp}
+            title={t.lockAppTooltip}
+            aria-label={t.lockAppTooltip}
+          >
+            <Lock size={13} />
+          </button>
+        )}
         <button
           className="titlebar-btn titlebar-theme-btn"
           onClick={toggle}

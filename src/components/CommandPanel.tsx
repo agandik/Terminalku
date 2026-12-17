@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Zap, Plus, Trash2, X, Bookmark, Activity, RefreshCw } from "lucide-react";
 import type { DeviceVendor } from "../lib/types";
 import { VENDOR_MAP, VENDOR_PRESETS } from "../lib/deviceDetection";
+import { persistSetting, SETTING_KEYS } from "../lib/settingsStore";
 
 export interface CommandEntry {
   command: string;
@@ -49,7 +50,11 @@ export function loadCommandHistory(): CommandEntry[] {
 }
 
 export function saveCommandHistory(entries: CommandEntry[]) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+  persistSetting(
+    SETTING_KEYS.COMMAND_HISTORY.sqlite,
+    SETTING_KEYS.COMMAND_HISTORY.local,
+    JSON.stringify(entries),
+  );
 }
 
 export function recordCommand(cmd: string, vendor?: DeviceVendor): CommandEntry[] {
@@ -114,14 +119,24 @@ export function CommandPanel({
   };
 
   return (
-    <div className="right-panel command-panel">
+    <div
+      className="right-panel command-panel"
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+        }
+      }}
+    >
       {/* Header */}
       <div className="rp-header">
         <div className="rp-title">
           <Zap size={14} className="rp-title-icon zap-icon" />
           <span>Rekomendasi Command</span>
         </div>
-        <button className="rp-close" onClick={onClose} title="Tutup Panel Command">
+        <button className="rp-close" onClick={onClose} title="Tutup Panel Command (Esc)">
           <X size={14} />
         </button>
       </div>
